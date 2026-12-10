@@ -1,5 +1,9 @@
 # Token Radar — make.fun bounty entry
 
+![make.fun](https://make.fun/badge/token-radar-01.svg)
+![rank](https://make.fun/badge/token-radar-01/easonsong-dot/token-radar/rank.svg)
+![reward](https://make.fun/badge/token-radar-01/easonsong-dot/token-radar/reward.svg)
+
 Entry for **"Build the best token launch radar"**
 ([token-radar-01](https://make.fun/bounty/token-radar-01), $1,325, 10 places paid,
 deadline **2026-12-14 10:00 UTC / 18:00 CST**).
