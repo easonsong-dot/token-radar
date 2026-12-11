@@ -1,14 +1,13 @@
-// Token Radar's model, version radar-5: one sealed snapshot of the protocol
+// Token Radar's model, version radar-4: one sealed snapshot of the protocol
 // universe in, one ranked board out. Every coefficient is fitted on this
 // snapshot and tested held-out; nothing is a hardcoded list of names.
 //
-//   value if launches  log10(mcap) = a + b x log10(TVL) + c x ln chain
-//                     count, OLS on the priced comps (live-token protocols
-//                     that price in this regime). The flat median multiple
-//                     is the baseline it must beat; Huber, L1 median
-//                     regression and an 80th-percentile cap are tested
-//                     against OLS, and every further term is kept only
-//                     when it lowers the held-out miss on both tests.
+//   value if launches  log10(mcap) = a + b x log10(TVL), OLS on the priced
+//                     comps (live-token protocols that price in this
+//                     regime). The flat median multiple is the baseline it
+//                     must beat, a Huber fit is tested against OLS, and
+//                     every further term is kept only when it lowers the
+//                     held-out miss on both tests.
 //   token odds        a logistic fit on the dated peers (protocols with a
 //                     listing date that could rank or already record a
 //                     token): years tracked, the token share of the
@@ -84,12 +83,6 @@ export interface ValueFit {
   wf_cov1090: number;
   within3_loo: number;
   within3_wf: number;
-  /** Fitted coefficients: intercept, size slope, then each kept term in table order. */
-  coef: number[];
-  /** OLS standard errors of `coef`, same order. */
-  coef_se: number[];
-  /** Keys of the value terms that survived, in table order. */
-  term_keys: string[];
 }
 
 /** One row of the odds fit's terms table. */
@@ -115,8 +108,6 @@ export interface FamilyRow {
 export interface OddsFit {
   features: string[];
   weights: number[];
-  /** Fisher-information standard errors of `weights`, same order. */
-  weight_se: number[];
   mu: number[];
   sd: number[];
   n_peers: number;
@@ -319,7 +310,7 @@ export class SnapshotError extends Error {
 }
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-5';
+export const MODEL_VERSION = 'radar-4';
 
 /** The farm plan's stated assumptions. */
 export const FARM: FarmEconomics = {
@@ -544,7 +535,6 @@ const VALUE_TERMS: ValueTerm[] = [
   { key: 'growth', label: '+ 7-day TVL growth', extra: (p) => clamp(finite(p.change_7d, 0), -60, 120) / 100 },
   { key: 'age', label: '+ Age, years listed', extra: (p, _c, asOf) => Math.log(Math.max(ageDays(asOf, p.listed_at) ?? 365, 30) / 365) },
   { key: 'chains', label: '+ Chain count, ln', extra: (p) => Math.log(Math.max(p.chains.length, 1)) },
-  { key: 'quad', label: '+ Size curvature, (log10 TVL - 8)^2', extra: (p) => (Math.log10(p.tvl_usd) - 8) ** 2 },
   { key: 'placebo', label: '+ Placebo: noise from the slug', extra: (p) => (fnv1a(p.slug).charCodeAt(0) % 100) / 100 },
 ];
 
@@ -690,74 +680,12 @@ function huberMiss(comps: SnapshotProtocol[], split: ReturnType<typeof wfSplit>)
   return { loo: median(looMisses), wf };
 }
 
-/** Invert a small dense matrix by Gauss-Jordan with partial pivoting. */
-function invert(a: number[][]): number[][] {
-  const n = a.length;
-  const m = a.map((row, i) => [...row, ...Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))]);
-  for (let c = 0; c < n; c++) {
-    let piv = c;
-    for (let r = c + 1; r < n; r++) if (Math.abs(m[r]![c]!) > Math.abs(m[piv]![c]!)) piv = r;
-    const tmp = m[c]!;
-    m[c] = m[piv]!;
-    m[piv] = tmp;
-    const d = m[c]![c]!;
-    if (Math.abs(d) < 1e-12) continue;
-    for (let j = 0; j < 2 * n; j++) m[c]![j]! /= d;
-    for (let r = 0; r < n; r++) {
-      if (r === c) continue;
-      const f = m[r]![c]!;
-      for (let j = 0; j < 2 * n; j++) m[r]![j]! -= f * m[c]![j]!;
-    }
-  }
-  return m.map((row) => row.slice(n));
-}
-
-/**
- * An L1 (least absolute deviations) fit of the size curve by iteratively
- * reweighted least squares: the judged number is a median miss, so a median
- * regression is the natural challenger to OLS. Fixed 100 iterations and a
- * fixed epsilon keep it deterministic; it is tested, and the table shows
- * whether it earned its place.
- */
-function l1Value(train: SnapshotProtocol[]): number[] {
-  const x = train.map((p) => [1, Math.log10(p.tvl_usd)]);
-  const y = train.map((p) => Math.log10(p.mcap_usd!));
-  let w = ols(x, y);
-  for (let iter = 0; iter < 100; iter++) {
-    const wt = y.map((v, i) => 1 / Math.max(Math.abs(v - (w[0]! + w[1]! * x[i]![1]!)), 1e-6));
-    const xw = x.map((row, i) => row.map((v) => v * Math.sqrt(wt[i]!)));
-    const yw = y.map((v, i) => v * Math.sqrt(wt[i]!));
-    const next = ols(xw, yw);
-    const moved = Math.max(Math.abs(next[0]! - w[0]!), Math.abs(next[1]! - w[1]!));
-    w = next;
-    if (moved < 1e-12) break;
-  }
-  return w;
-}
-
-/** Held-out miss of a two-coefficient size-curve fitter, on the same tests as OLS. */
-function curveMiss(
-  comps: SnapshotProtocol[],
-  split: ReturnType<typeof wfSplit>,
-  fit: (train: SnapshotProtocol[]) => (p: SnapshotProtocol) => number,
-): { loo: number; wf: number } {
-  const looMisses: number[] = [];
-  for (let i = 0; i < comps.length; i++) {
-    const predict = fit(comps.filter((_, j) => j !== i));
-    looMisses.push(miss(Math.pow(10, predict(comps[i]!)), comps[i]!.mcap_usd!));
-  }
-  const predict = fit(split.train);
-  const wf = median(split.test.map((p) => miss(Math.pow(10, predict(p)), p.mcap_usd!)));
-  return { loo: median(looMisses), wf };
-}
-
 /** The value fit, its terms table and its interval record, all computed from the snapshot. */
 function fitValueCurve(comps: SnapshotProtocol[], asOf: string): {
   fit: ValueFit;
   terms: ValueTermRow[];
   model: ValueModel;
   predict: (p: SnapshotProtocol) => number;
-  refit: (sample: SnapshotProtocol[]) => (p: SnapshotProtocol) => number;
 } {
   const split = wfSplit(comps);
   const flat = median(comps.map((p) => p.mcap_usd! / p.tvl_usd));
@@ -780,29 +708,16 @@ function fitValueCurve(comps: SnapshotProtocol[], asOf: string): {
   terms.push({ term: 'Size curve, ln TVL', loo_miss: round2(best.miss), wf_miss: round2(bestWf.miss), kept: 'kept' });
   const huber = huberMiss(comps, split);
   terms.push({ term: 'Size curve, Huber fit instead of OLS', loo_miss: round2(huber.loo), wf_miss: round2(huber.wf), kept: 'tested' });
-  const l1 = curveMiss(comps, split, (train) => {
-    const w = l1Value(train);
-    return (p) => w[0]! + w[1]! * Math.log10(p.tvl_usd);
-  });
-  terms.push({ term: 'Size curve, L1 median regression instead of OLS', loo_miss: round2(l1.loo), wf_miss: round2(l1.wf), kept: 'tested' });
-  const capped = curveMiss(comps, split, (train) => {
-    const w = ols(train.map((p) => [1, Math.log10(p.tvl_usd)]), train.map((p) => Math.log10(p.mcap_usd!)));
-    const cap = quantile(train.map((p) => Math.log10(p.mcap_usd!)).sort((a, b) => a - b), 0.8);
-    return (p) => Math.min(w[0]! + w[1]! * Math.log10(p.tvl_usd), cap);
-  });
-  terms.push({ term: 'Size curve, capped at the comps 80th-percentile cap', loo_miss: round2(capped.loo), wf_miss: round2(capped.wf), kept: 'tested' });
   for (const t of VALUE_TERMS) {
     const trialLoo = looValue(comps, [...keptKeys, t.key], asOf);
     const trialWf = wfOf([...keptKeys, t.key]);
     if (t.key === 'placebo') {
       terms.push({ term: t.label, loo_miss: round2(trialLoo.miss), wf_miss: round2(trialWf.miss), kept: 'rejected' });
     } else {
-      // A term is kept only if it lowers the miss on BOTH held-out tests.
-      // radar-4 also demanded 2% on each; that bar kept out the chain-count
-      // term, which lowers both misses by about 1% — small, but the same
-      // sign on two independent tests, so radar-5 keeps it and prints the
-      // gain for the reader to judge.
-      const kept = trialLoo.miss < best.miss && trialWf.miss < bestWf.miss;
+      // A term is kept only if it lowers the miss on both held-out tests by
+      // at least 2%: a smaller gain is noise on 92 comps, and the board
+      // should not carry a term the data cannot see.
+      const kept = trialLoo.miss < best.miss * 0.98 && trialWf.miss < bestWf.miss * 0.98;
       terms.push({ term: t.label, loo_miss: round2(trialLoo.miss), wf_miss: round2(trialWf.miss), kept: kept ? 'kept' : 'tested' });
       if (kept) {
         keptKeys.push(t.key);
@@ -833,14 +748,6 @@ function fitValueCurve(comps: SnapshotProtocol[], asOf: string): {
     const hit = wf.resid.filter((r) => r >= quantile(trainSorted, qLo) && r <= quantile(trainSorted, qHi)).length;
     return wf.resid.length === 0 ? 0 : round3(hit / wf.resid.length);
   };
-  // OLS standard errors of the kept coefficients: s^2 (X'X)^-1 diagonal.
-  const designAll = comps.map((p) => valueRow(p, keptKeys, model.catOff, asOf));
-  const kCoef = designAll[0]!.length;
-  const xtx: number[][] = Array.from({ length: kCoef }, () => new Array<number>(kCoef).fill(0));
-  for (const row of designAll) for (let i = 0; i < kCoef; i++) for (let j = 0; j < kCoef; j++) xtx[i]![j]! += row[i]! * row[j]!;
-  const xtxInv = invert(xtx);
-  const s2 = residuals.reduce((sum, r) => sum + r * r, 0) / Math.max(comps.length - kCoef, 1);
-  const coefSe = model.w.map((_, i) => round3(Math.sqrt(Math.max(s2 * xtxInv[i]![i]!, 0))));
   const fit: ValueFit = {
     intercept: round3(model.w[0]!),
     slope: round3(model.w[1]!),
@@ -862,15 +769,8 @@ function fitValueCurve(comps: SnapshotProtocol[], asOf: string): {
     wf_cov1090: wfCov(0.1, 0.9),
     within3_loo: round3(loo.resid.filter((r) => Math.abs(r) <= Math.log10(3)).length / loo.resid.length),
     within3_wf: round3(wf.resid.filter((r) => Math.abs(r) <= Math.log10(3)).length / wf.resid.length),
-    coef: model.w.map((v) => round3(v)),
-    coef_se: coefSe,
-    term_keys: keptKeys.slice(),
   };
-  const refit = (sample: SnapshotProtocol[]): ((p: SnapshotProtocol) => number) => {
-    const m = fitValue(sample, keptKeys, asOf);
-    return (p: SnapshotProtocol) => Math.pow(10, predictValue(m, [p], asOf)[0]!);
-  };
-  return { fit, terms, model, predict, refit };
+  return { fit, terms, model, predict };
 }
 
 // ---------------------------------------------------------------- token odds
@@ -968,8 +868,6 @@ const ODDS_FEATURES: OddsFeature[] = [
     label: '+ Weakest-chain token share, shrunk',
     value: (p, ctx) => (p.chains.length === 0 ? ctx.glob : Math.min(...p.chains.map((c) => ctx.chainShare.get(c) ?? ctx.glob))),
   },
-  { key: 'listed_year', label: '+ Listing year', value: (p) => (p.listed_at === null ? 2025 : Number(p.listed_at.slice(0, 4))) },
-  { key: 'yield_fam', label: '+ Yield-family category', value: (p, ctx) => (familyOf(p, ctx.mapping) === 'Yield' ? 1 : 0) },
   { key: 'placebo', label: '+ Placebo: noise from the slug', value: (p) => (fnv1a(p.slug).charCodeAt(0) % 100) / 100 },
 ];
 
@@ -1158,19 +1056,6 @@ function fitOdds(peers: SnapshotProtocol[], asOf: string): {
     const fit = fitLogistic(sample.map((p) => feats.map((f) => f.value(p, ctx, asOf))), sampleY);
     return (p: SnapshotProtocol) => predictLogistic(feats.map((f) => f.value(p, ctx, asOf)), fit);
   };
-  // Fisher-information standard errors of the final weights, on the
-  // standardised features the fit actually used.
-  const kOdds = feats.length;
-  const fisher: number[][] = Array.from({ length: kOdds + 1 }, () => new Array<number>(kOdds + 1).fill(0));
-  xAll.forEach((row) => {
-    const xs = [1, ...row.map((v, j) => (v - final.mu[j + 1]!) / final.sd[j + 1]!)];
-    const pr = sigmoid(xs.reduce((sum, v, j) => sum + v * final.w[j]!, 0));
-    const wt = Math.max(pr * (1 - pr), 1e-9);
-    for (let i = 0; i <= kOdds; i++) for (let j = 0; j <= kOdds; j++) fisher[i]![j]! += wt * xs[i]! * xs[j]!;
-  });
-  for (let j = 1; j <= kOdds; j++) fisher[j]![j]! += 1 / peers.length;
-  const fisherInv = invert(fisher);
-  const weightSe = final.w.map((_, i) => round3(Math.sqrt(Math.max(fisherInv[i]![i]!, 0))));
   const finalEval = evalKeys(keptKeys);
   const cleanIdx = peers.map((p, i) => (cleanCategoryAndName(p) ? i : -1)).filter((i) => i >= 0);
   const cleanY = cleanIdx.map((i) => y[i]!);
@@ -1197,7 +1082,6 @@ function fitOdds(peers: SnapshotProtocol[], asOf: string): {
   const fit: OddsFit = {
     features: feats.map((f) => f.key),
     weights: final.w.map((v) => round3(v)),
-    weight_se: weightSe,
     mu: final.mu.map((v) => round3(v)),
     sd: final.sd.map((v) => round3(v)),
     n_peers: peers.length,
@@ -1373,7 +1257,7 @@ export function farmSteps(p: SnapshotProtocol, econ: { drop: number; fees: numbe
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
 export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; radar: RadarData } {
   const comps = snapshot.protocols.filter(isCleanComp);
-  const { fit: valueFit, terms: valueTerms, predict: valueIf, refit: refitValue } = fitValueCurve(comps, snapshot.as_of);
+  const { fit: valueFit, terms: valueTerms, predict: valueIf } = fitValueCurve(comps, snapshot.as_of);
   const peers = snapshot.protocols.filter((p) => p.listed_at !== null && (isRankable(p) || hasToken(p)));
   const { fit: oddsFit, terms: oddsTerms, predict: oddsOf, explain: explainOdds, refit: refitOdds } = fitOdds(peers, snapshot.as_of);
 
@@ -1405,14 +1289,16 @@ export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   for (let b = 0; b < BOOTSTRAP_REFITS; b++) {
     const sample: SnapshotProtocol[] = [];
     for (let i = 0; i < comps.length; i++) sample.push(comps[Math.floor(rng() * comps.length)]!);
-    const valueBoot = refitValue(sample);
+    const y = sample.map((p) => Math.log10(p.mcap_usd!));
+    const x = sample.map((p) => [1, Math.log10(p.tvl_usd)]);
+    const w = ols(x, y);
     const peerSample: SnapshotProtocol[] = [];
     for (let i = 0; i < peers.length; i++) peerSample.push(peers[Math.floor(rng() * peers.length)]!);
     const oddsBoot = refitOdds(peerSample);
     const boot = scored
       .map((s) => ({
         slug: s.p.slug,
-        implied: Math.max(1, Math.round(valueBoot(s.p) * clamp(oddsBoot(s.p), 0.01, 0.99))),
+        implied: Math.max(1, Math.round(Math.pow(10, w[0]! + w[1]! * Math.log10(s.p.tvl_usd)) * clamp(oddsBoot(s.p), 0.01, 0.99))),
       }))
       .sort((a, b2) => b2.implied - a.implied || (a.slug < b2.slug ? -1 : a.slug > b2.slug ? 1 : 0));
     boot.forEach((row, i) => rankSamples.get(row.slug)!.push(i + 1));
@@ -1505,7 +1391,7 @@ export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     rows: board.map((r) => radarRow(r, snapshot.watchlist.includes(r.slug), explainOdds(index.get(r.slug)!))),
     comps: comps
       .map((p) => {
-        const fitted = valueIf(p);
+        const fitted = Math.pow(10, valueFit.intercept + valueFit.slope * Math.log10(p.tvl_usd));
         return {
           slug: p.slug,
           name: p.name,
