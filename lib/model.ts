@@ -1,21 +1,29 @@
-// Token Radar's model, version radar-3: one sealed snapshot of the protocol
+// Token Radar's model, version radar-4: one sealed snapshot of the protocol
 // universe in, one ranked board out. Every coefficient is fitted on this
 // snapshot and tested held-out; nothing is a hardcoded list of names.
 //
 //   value if launches  log10(mcap) = a + b x log10(TVL), OLS on the priced
 //                     comps (live-token protocols that price in this
 //                     regime). The flat median multiple is the baseline it
-//                     must beat, and every further term is tested and kept
-//                     only when it lowers the held-out miss on both tests.
+//                     must beat, a Huber fit is tested against OLS, and
+//                     every further term is kept only when it lowers the
+//                     held-out miss on both tests.
 //   token odds        a logistic fit on the dated peers (protocols with a
 //                     listing date that could rank or already record a
-//                     token): the share of peers with this record — age,
-//                     size, 7-day growth, category token share — that
-//                     record a token. It is the peers' record, not a
-//                     forecast that a token will launch.
+//                     token): years tracked, the token share of the
+//                     protocol's category family, size, 7-day growth,
+//                     category size and Ethereum presence. Categories are
+//                     grouped into families by what the protocol does; a
+//                     category joins its family only when at least 10 dated
+//                     peers carry it (counts from the snapshot, never
+//                     outcomes), so no family share rests on a handful of
+//                     peers and the long tail pools into Other. The odds
+//                     are the peers' record, not a forecast that a token
+//                     will launch.
 //   implied value     value if launches x token odds, ranked strongest
 //                     first. Intervals come from the fit's residuals;
-//                     rank ranges from 200 bootstrap refits (fixed seed).
+//                     rank ranges from 200 bootstrap refits of both the
+//                     value curve and the odds model (fixed seed).
 //   farm verdict      pro-rata economics on a stated $10,000 deposit:
 //                     the drop is the deposit's share of TVL times a 7.5%
 //                     drop share of the implied value, minus gas on the
@@ -87,6 +95,15 @@ export interface OddsTermRow {
   kept: 'baseline' | 'kept' | 'tested' | 'rejected';
 }
 
+/** One category family's peer record: how many dated peers, how many record a token. */
+export interface FamilyRow {
+  family: string;
+  peers: number;
+  with_token: number;
+  share: number;
+  shrunk: number;
+}
+
 /** The fitted odds model and its held-out record. */
 export interface OddsFit {
   features: string[];
@@ -105,6 +122,14 @@ export interface OddsFit {
   wf_test: number;
   train_rate: number;
   test_rate: number;
+  /** The clean-category slice of the same 10-fold predictions: board rows come from these categories. */
+  clean_n: number;
+  clean_base_rate: number;
+  clean_brier_cv: number;
+  clean_auc_cv: number;
+  /** A category joins its family only when at least this many dated peers carry it. */
+  family_min_peers: number;
+  families: FamilyRow[];
 }
 
 /** One group of the ledger: every protocol accounted for once. */
@@ -196,6 +221,16 @@ export interface BoardRow {
   farm_steps: string[];
 }
 
+/** One row's odds evidence: its family context and each kept feature's logit contribution. */
+export interface RowEvidence {
+  family: string;
+  family_peers: number;
+  family_share: number;
+  category_peers: number;
+  odds_contrib: number[];
+  odds_logit: number;
+}
+
 /** The dashboard's compact view of one row. */
 export interface RadarRow {
   rank: number;
@@ -228,6 +263,12 @@ export interface RadarRow {
   on_watchlist: boolean;
   off_list: boolean;
   farm_steps: string[];
+  family: string;
+  family_peers: number;
+  family_share: number;
+  category_peers: number;
+  odds_contrib: number[];
+  odds_logit: number;
 }
 
 /** A priced comp: a live-token protocol the value curve is fitted on. */
@@ -269,7 +310,7 @@ export class SnapshotError extends Error {
 }
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** The farm plan's stated assumptions. */
 export const FARM: FarmEconomics = {
@@ -310,8 +351,53 @@ export const FARM: FarmEconomics = {
 /** Bootstrap refits behind every rank range. */
 export const BOOTSTRAP_REFITS = 200;
 
-/** Category-share shrinkage: a category's share is pulled toward the global rate by this many peers. */
+/** Share shrinkage: a family/category/chain share is pulled toward the global rate by this many peers. */
 const CAT_SHARE_K = 8;
+
+/** A category joins its family only when at least this many dated peers carry it. */
+const FAMILY_MIN_PEERS = 10;
+
+/**
+ * Category families, by what the protocol does. The assignment is fixed here;
+ * whether a category actually joins its family is decided by the snapshot's
+ * peer counts (FAMILY_MIN_PEERS), never by outcomes. Categories not listed,
+ * and listed categories with too few dated peers, pool into Other.
+ */
+const FAMILY_OF: Record<string, string> = {
+  Dexs: 'DEX',
+  'Liquidity Manager': 'DEX',
+  Lending: 'Lending',
+  CDP: 'Lending',
+  'CDP Manager': 'Lending',
+  'Uncollateralized Lending': 'Lending',
+  'Collateral Management': 'Lending',
+  'Collateral Markets': 'Lending',
+  Yield: 'Yield',
+  'Yield Aggregator': 'Yield',
+  'Risk Curators': 'Yield',
+  'Onchain Capital Allocator': 'Yield',
+  'Leveraged Farming': 'Yield',
+  Farm: 'Yield',
+  Derivatives: 'Derivatives',
+  'Basis Trading': 'Derivatives',
+  Options: 'Derivatives',
+  Synthetics: 'Derivatives',
+  'Prediction Market': 'Derivatives',
+  'Interest Rate Derivatives': 'Derivatives',
+  'Options Vault': 'Derivatives',
+  RWA: 'RWA',
+  'Liquid Staking': 'Staking',
+  'Liquid Restaking': 'Staking',
+  'Restaked BTC': 'Staking',
+  'Staking Pool': 'Staking',
+  Restaking: 'Staking',
+  'Anchor BTC': 'Staking',
+  'Decentralized BTC': 'Staking',
+  Bridge: 'Bridge',
+  'Canonical Bridge': 'Bridge',
+  'Cross Chain Bridge': 'Bridge',
+  CEX: 'Exchange',
+};
 
 const DAY_MS = 86_400_000;
 
@@ -559,6 +645,41 @@ function looValue(comps: SnapshotProtocol[], keys: string[], asOf: string): { re
   return { resid, miss: median(misses) };
 }
 
+/** A Huber fit (delta 1.345) of the size curve: OLS, then reweighted least squares downweighting large residuals. */
+function huberValue(train: SnapshotProtocol[]): number[] {
+  const x = train.map((p) => [1, Math.log10(p.tvl_usd)]);
+  const y = train.map((p) => Math.log10(p.mcap_usd!));
+  let w = ols(x, y);
+  for (let iter = 0; iter < 50; iter++) {
+    const resid = y.map((v, i) => v - (w[0]! + w[1]! * x[i]![1]!));
+    const med = median(resid);
+    const scale = 1.4826 * median(resid.map((r) => Math.abs(r - med))) || 1;
+    const wt = resid.map((r) => {
+      const u = Math.abs(r / (1.345 * scale));
+      return u <= 1 ? 1 : 1 / u;
+    });
+    const xw = x.map((row, i) => row.map((v) => v * Math.sqrt(wt[i]!)));
+    const yw = y.map((v, i) => v * Math.sqrt(wt[i]!));
+    const next = ols(xw, yw);
+    const moved = Math.max(Math.abs(next[0]! - w[0]!), Math.abs(next[1]! - w[1]!));
+    w = next;
+    if (moved < 1e-12) break;
+  }
+  return w;
+}
+
+/** The Huber size curve's held-out miss, on the same leave-one-out and walk-forward tests as OLS. */
+function huberMiss(comps: SnapshotProtocol[], split: ReturnType<typeof wfSplit>): { loo: number; wf: number } {
+  const looMisses: number[] = [];
+  for (let i = 0; i < comps.length; i++) {
+    const w = huberValue(comps.filter((_, j) => j !== i));
+    looMisses.push(miss(Math.pow(10, w[0]! + w[1]! * Math.log10(comps[i]!.tvl_usd)), comps[i]!.mcap_usd!));
+  }
+  const w = huberValue(split.train);
+  const wf = median(split.test.map((p) => miss(Math.pow(10, w[0]! + w[1]! * Math.log10(p.tvl_usd)), p.mcap_usd!)));
+  return { loo: median(looMisses), wf };
+}
+
 /** The value fit, its terms table and its interval record, all computed from the snapshot. */
 function fitValueCurve(comps: SnapshotProtocol[], asOf: string): {
   fit: ValueFit;
@@ -585,6 +706,8 @@ function fitValueCurve(comps: SnapshotProtocol[], asOf: string): {
   let best = looValue(comps, [], asOf);
   let bestWf = wfOf([]);
   terms.push({ term: 'Size curve, ln TVL', loo_miss: round2(best.miss), wf_miss: round2(bestWf.miss), kept: 'kept' });
+  const huber = huberMiss(comps, split);
+  terms.push({ term: 'Size curve, Huber fit instead of OLS', loo_miss: round2(huber.loo), wf_miss: round2(huber.wf), kept: 'tested' });
   for (const t of VALUE_TERMS) {
     const trialLoo = looValue(comps, [...keptKeys, t.key], asOf);
     const trialWf = wfOf([...keptKeys, t.key]);
@@ -652,20 +775,99 @@ function fitValueCurve(comps: SnapshotProtocol[], asOf: string): {
 
 // ---------------------------------------------------------------- token odds
 
+/**
+ * The odds context of a training set: shrunk token shares by family, by fine
+ * category and by chain, plus category peer counts. Every aggregate is built
+ * from the training rows only, so held-out rows never see their own outcome.
+ * The family mapping itself comes from the whole snapshot's peer counts
+ * (counts, never outcomes): a category joins its family only when at least
+ * FAMILY_MIN_PEERS dated peers carry it.
+ */
+interface OddsContext {
+  glob: number;
+  mapping: Map<string, string>;
+  famShare: Map<string, number>;
+  catShare: Map<string, number>;
+  catN: Map<string, number>;
+  chainShare: Map<string, number>;
+}
+
+/** A protocol's category family under a mapping; unmapped categories pool into Other. */
+function familyOf(p: SnapshotProtocol, mapping: Map<string, string>): string {
+  return mapping.get(p.category ?? '') ?? 'Other';
+}
+
+/** The family mapping for a peer set: fixed assignments, kept only where enough dated peers carry the category. */
+function familyMapping(peers: SnapshotProtocol[]): Map<string, string> {
+  const counts = new Map<string, number>();
+  for (const p of peers) counts.set(p.category ?? '', (counts.get(p.category ?? '') ?? 0) + 1);
+  const mapping = new Map<string, string>();
+  for (const [category, family] of Object.entries(FAMILY_OF)) {
+    if ((counts.get(category) ?? 0) >= FAMILY_MIN_PEERS) mapping.set(category, family);
+  }
+  return mapping;
+}
+
+/** Shrunk token shares by a key: (with token + K x global) / (n + K). */
+function shrunkShares(rows: SnapshotProtocol[], y: number[], keyOf: (p: SnapshotProtocol) => string, glob: number): Map<string, number> {
+  const by = new Map<string, number[]>();
+  rows.forEach((p, i) => {
+    const key = keyOf(p);
+    const list = by.get(key);
+    if (list === undefined) by.set(key, [y[i]!]);
+    else list.push(y[i]!);
+  });
+  const out = new Map<string, number>();
+  for (const [key, list] of by) out.set(key, (list.reduce((s, v) => s + v, 0) + CAT_SHARE_K * glob) / (list.length + CAT_SHARE_K));
+  return out;
+}
+
+/** The odds context of a training set under a fixed family mapping. */
+function oddsContext(rows: SnapshotProtocol[], y: number[], mapping: Map<string, string>): OddsContext {
+  const glob = y.reduce((s, v) => s + v, 0) / y.length;
+  const catN = new Map<string, number>();
+  for (const p of rows) catN.set(p.category ?? 'Other', (catN.get(p.category ?? 'Other') ?? 0) + 1);
+  const chainRows: SnapshotProtocol[] = [];
+  const chainY: number[] = [];
+  rows.forEach((p, i) => {
+    for (const chain of p.chains) {
+      chainRows.push({ ...p, category: chain });
+      chainY.push(y[i]!);
+    }
+  });
+  return {
+    glob,
+    mapping,
+    famShare: shrunkShares(rows, y, (p) => familyOf(p, mapping), glob),
+    catShare: shrunkShares(rows, y, (p) => p.category ?? 'Other', glob),
+    catN,
+    chainShare: shrunkShares(chainRows, chainY, (p) => p.category ?? 'Other', glob),
+  };
+}
+
 /** An odds feature: its label and its value for a protocol. */
 interface OddsFeature {
   key: string;
   label: string;
-  value: (p: SnapshotProtocol, catShare: Map<string, number>, asOf: string) => number;
+  value: (p: SnapshotProtocol, ctx: OddsContext, asOf: string) => number;
 }
 
 /** The odds fit's features, in the order they are added. */
 const ODDS_FEATURES: OddsFeature[] = [
-  { key: 'age', label: '+ Years tracked, ln', value: (p, _c, asOf) => Math.log(Math.max(ageDays(asOf, p.listed_at) ?? 365, 30) / 365) },
+  { key: 'age_y', label: '+ Years tracked', value: (p, _c, asOf) => (ageDays(asOf, p.listed_at) ?? 365) / 365 },
+  { key: 'famshare', label: '+ Category-family token share, shrunk', value: (p, ctx) => ctx.famShare.get(familyOf(p, ctx.mapping)) ?? ctx.glob },
   { key: 'size', label: '+ Size, ln TVL', value: (p) => Math.log(p.tvl_usd) },
   { key: 'growth', label: '+ 7-day TVL change', value: (p) => clamp(finite(p.change_7d, 0), -60, 120) },
-  { key: 'catshare', label: '+ Category token share, shrunk', value: (p, catShare) => catShare.get(p.category ?? 'Other') ?? 0 },
+  { key: 'cat_n', label: '+ Category size, ln peers', value: (p, ctx) => Math.log(ctx.catN.get(p.category ?? 'Other') ?? 1) },
+  { key: 'on_eth', label: '+ On Ethereum', value: (p) => (p.chains.includes('Ethereum') ? 1 : 0) },
+  { key: 'age', label: '+ Years tracked, ln (alternative form)', value: (p, _c, asOf) => Math.log(Math.max(ageDays(asOf, p.listed_at) ?? 365, 30) / 365) },
+  { key: 'catshare', label: '+ Fine category token share, shrunk', value: (p, ctx) => ctx.catShare.get(p.category ?? 'Other') ?? 0 },
   { key: 'chains', label: '+ Chain count, ln', value: (p) => Math.log(Math.max(p.chains.length, 1)) },
+  {
+    key: 'chainshare_min',
+    label: '+ Weakest-chain token share, shrunk',
+    value: (p, ctx) => (p.chains.length === 0 ? ctx.glob : Math.min(...p.chains.map((c) => ctx.chainShare.get(c) ?? ctx.glob))),
+  },
   { key: 'placebo', label: '+ Placebo: noise from the slug', value: (p) => (fnv1a(p.slug).charCodeAt(0) % 100) / 100 },
 ];
 
@@ -760,28 +962,16 @@ function auc(pred: number[], y: number[]): number {
   return (sumPos - (pos * (pos + 1)) / 2) / (pos * neg);
 }
 
-/** Shrunk category token shares from a training set: (count + 8 x global) / (n + 8). */
-function categoryShares(rows: SnapshotProtocol[], y: number[]): Map<string, number> {
-  const glob = y.reduce((s, v) => s + v, 0) / y.length;
-  const by = new Map<string, number[]>();
-  rows.forEach((p, i) => {
-    const key = p.category ?? 'Other';
-    const list = by.get(key);
-    if (list === undefined) by.set(key, [y[i]!]);
-    else list.push(y[i]!);
-  });
-  const out = new Map<string, number>();
-  for (const [key, list] of by) out.set(key, (list.reduce((s, v) => s + v, 0) + CAT_SHARE_K * glob) / (list.length + CAT_SHARE_K));
-  return out;
-}
-
-/** The odds fit, its terms table and a predictor, all computed from the snapshot. */
+/** The odds fit, its terms table, a predictor, per-row evidence and a bootstrap refitter. */
 function fitOdds(peers: SnapshotProtocol[], asOf: string): {
   fit: OddsFit;
   terms: OddsTermRow[];
   predict: (p: SnapshotProtocol) => number;
+  explain: (p: SnapshotProtocol) => RowEvidence;
+  refit: (sample: SnapshotProtocol[]) => (p: SnapshotProtocol) => number;
 } {
   const y = peers.map((p) => (hasToken(p) ? 1 : 0));
+  const mapping = familyMapping(peers);
   const baseRate = y.reduce((s, v) => s + v, 0) / y.length;
   const baseBrier = y.reduce((s, v) => s + (v - baseRate) ** 2, 0) / y.length;
   const dates = peers.map((p) => p.listed_at!).sort();
@@ -790,26 +980,27 @@ function fitOdds(peers: SnapshotProtocol[], asOf: string): {
   const testIdx = peers.map((p, i) => (p.listed_at! >= cut ? i : -1)).filter((i) => i >= 0);
   const sortedBySlug = peers.map((_, i) => i).sort((a, b) => (peers[a]!.slug < peers[b]!.slug ? -1 : 1));
 
-  const evalKeys = (keys: string[]): { brierCv: number; aucCv: number; brierWf: number; aucWf: number } => {
+  const evalKeys = (keys: string[]): { brierCv: number; aucCv: number; brierWf: number; aucWf: number; cvPred: number[] } => {
     const feats = ODDS_FEATURES.filter((f) => keys.includes(f.key));
     const cvPred = new Array<number>(peers.length).fill(baseRate);
     for (let fold = 0; fold < 10; fold++) {
       const te = sortedBySlug.filter((_, i) => i % 10 === fold);
       const tr = sortedBySlug.filter((_, i) => i % 10 !== fold);
-      const cs = categoryShares(tr.map((i) => peers[i]!), tr.map((i) => y[i]!));
-      const xTr = tr.map((i) => feats.map((f) => f.value(peers[i]!, cs, asOf)));
+      const ctx = oddsContext(tr.map((i) => peers[i]!), tr.map((i) => y[i]!), mapping);
+      const xTr = tr.map((i) => feats.map((f) => f.value(peers[i]!, ctx, asOf)));
       const fit = fitLogistic(xTr, tr.map((i) => y[i]!));
-      for (const i of te) cvPred[i] = predictLogistic(feats.map((f) => f.value(peers[i]!, cs, asOf)), fit);
+      for (const i of te) cvPred[i] = predictLogistic(feats.map((f) => f.value(peers[i]!, ctx, asOf)), fit);
     }
-    const csTr = categoryShares(trainIdx.map((i) => peers[i]!), trainIdx.map((i) => y[i]!));
-    const xTr = trainIdx.map((i) => feats.map((f) => f.value(peers[i]!, csTr, asOf)));
+    const ctxTr = oddsContext(trainIdx.map((i) => peers[i]!), trainIdx.map((i) => y[i]!), mapping);
+    const xTr = trainIdx.map((i) => feats.map((f) => f.value(peers[i]!, ctxTr, asOf)));
     const fit = fitLogistic(xTr, trainIdx.map((i) => y[i]!));
-    const wfPred = testIdx.map((i) => predictLogistic(feats.map((f) => f.value(peers[i]!, csTr, asOf)), fit));
+    const wfPred = testIdx.map((i) => predictLogistic(feats.map((f) => f.value(peers[i]!, ctxTr, asOf)), fit));
     return {
       brierCv: brier(cvPred, y),
       aucCv: keys.length === 0 ? 0.5 : auc(cvPred, y),
       brierWf: brier(wfPred, testIdx.map((i) => y[i]!)),
       aucWf: keys.length === 0 ? 0.5 : auc(wfPred, testIdx.map((i) => y[i]!)),
+      cvPred,
     };
   };
 
@@ -837,14 +1028,57 @@ function fitOdds(peers: SnapshotProtocol[], asOf: string): {
   }
 
   const feats = ODDS_FEATURES.filter((f) => keptKeys.includes(f.key));
-  const csAll = categoryShares(peers, y);
-  const xAll = peers.map((p) => feats.map((f) => f.value(p, csAll, asOf)));
+  const ctxAll = oddsContext(peers, y, mapping);
+  const xAll = peers.map((p) => feats.map((f) => f.value(p, ctxAll, asOf)));
   const final = fitLogistic(xAll, y);
   const predict = (p: SnapshotProtocol): number => {
-    const row = feats.map((f) => f.value(p, csAll, asOf));
+    const row = feats.map((f) => f.value(p, ctxAll, asOf));
     return predictLogistic(row, final);
   };
+  const familyCounts = new Map<string, number>();
+  for (const p of peers) familyCounts.set(familyOf(p, mapping), (familyCounts.get(familyOf(p, mapping)) ?? 0) + 1);
+  const explain = (p: SnapshotProtocol): RowEvidence => {
+    const row = feats.map((f) => f.value(p, ctxAll, asOf));
+    const contrib = row.map((v, j) => final.w[j + 1]! * ((v - final.mu[j + 1]!) / final.sd[j + 1]!));
+    const family = familyOf(p, mapping);
+    return {
+      family,
+      family_peers: familyCounts.get(family) ?? 0,
+      family_share: round3(ctxAll.famShare.get(family) ?? ctxAll.glob),
+      category_peers: ctxAll.catN.get(p.category ?? 'Other') ?? 0,
+      odds_contrib: contrib.map((v) => round3(v)),
+      odds_logit: round3(final.w[0]! + contrib.reduce((s, v) => s + v, 0)),
+    };
+  };
+  const refit = (sample: SnapshotProtocol[]): ((p: SnapshotProtocol) => number) => {
+    const sampleY = sample.map((p) => (hasToken(p) ? 1 : 0));
+    const ctx = oddsContext(sample, sampleY, mapping);
+    const fit = fitLogistic(sample.map((p) => feats.map((f) => f.value(p, ctx, asOf))), sampleY);
+    return (p: SnapshotProtocol) => predictLogistic(feats.map((f) => f.value(p, ctx, asOf)), fit);
+  };
   const finalEval = evalKeys(keptKeys);
+  const cleanIdx = peers.map((p, i) => (cleanCategoryAndName(p) ? i : -1)).filter((i) => i >= 0);
+  const cleanY = cleanIdx.map((i) => y[i]!);
+  const cleanPred = cleanIdx.map((i) => finalEval.cvPred[i]!);
+  const familyGroups = new Map<string, number[]>();
+  peers.forEach((p, i) => {
+    const family = familyOf(p, mapping);
+    const list = familyGroups.get(family);
+    if (list === undefined) familyGroups.set(family, [y[i]!]);
+    else list.push(y[i]!);
+  });
+  const families: FamilyRow[] = [...familyGroups.entries()]
+    .map(([family, list]) => {
+      const withToken = list.reduce((s, v) => s + v, 0);
+      return {
+        family,
+        peers: list.length,
+        with_token: withToken,
+        share: round3(withToken / list.length),
+        shrunk: round3((withToken + CAT_SHARE_K * baseRate) / (list.length + CAT_SHARE_K)),
+      };
+    })
+    .sort((a, b) => b.peers - a.peers || (a.family < b.family ? -1 : 1));
   const fit: OddsFit = {
     features: feats.map((f) => f.key),
     weights: final.w.map((v) => round3(v)),
@@ -862,8 +1096,14 @@ function fitOdds(peers: SnapshotProtocol[], asOf: string): {
     wf_test: testIdx.length,
     train_rate: round3(trainIdx.reduce((s, i) => s + y[i]!, 0) / trainIdx.length),
     test_rate: round3(testIdx.reduce((s, i) => s + y[i]!, 0) / testIdx.length),
+    clean_n: cleanIdx.length,
+    clean_base_rate: round3(cleanY.reduce((s, v) => s + v, 0) / cleanY.length),
+    clean_brier_cv: round3(brier(cleanPred, cleanY)),
+    clean_auc_cv: round3(auc(cleanPred, cleanY)),
+    family_min_peers: FAMILY_MIN_PEERS,
+    families,
   };
-  return { fit, terms, predict };
+  return { fit, terms, predict, explain, refit };
 }
 
 // ---------------------------------------------------------------- farm economics
@@ -1019,7 +1259,7 @@ export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const comps = snapshot.protocols.filter(isCleanComp);
   const { fit: valueFit, terms: valueTerms, predict: valueIf } = fitValueCurve(comps, snapshot.as_of);
   const peers = snapshot.protocols.filter((p) => p.listed_at !== null && (isRankable(p) || hasToken(p)));
-  const { fit: oddsFit, terms: oddsTerms, predict: oddsOf } = fitOdds(peers, snapshot.as_of);
+  const { fit: oddsFit, terms: oddsTerms, predict: oddsOf, explain: explainOdds, refit: refitOdds } = fitOdds(peers, snapshot.as_of);
 
   const index = bySlug(snapshot.protocols);
   const chosen = new Map<string, SnapshotProtocol>();
@@ -1040,7 +1280,9 @@ export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
 
-  // Rank ranges from 200 bootstrap refits of the size curve (fixed seed).
+  // Rank ranges from 200 bootstrap refits of BOTH models (fixed seed): the
+  // size curve is refit on resampled comps and the odds model on resampled
+  // peers, so a rank range carries value and odds uncertainty alike.
   const rng = mulberry32(20261114);
   const rankSamples = new Map<string, number[]>();
   for (const s of scored) rankSamples.set(s.p.slug, []);
@@ -1050,8 +1292,14 @@ export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     const y = sample.map((p) => Math.log10(p.mcap_usd!));
     const x = sample.map((p) => [1, Math.log10(p.tvl_usd)]);
     const w = ols(x, y);
+    const peerSample: SnapshotProtocol[] = [];
+    for (let i = 0; i < peers.length; i++) peerSample.push(peers[Math.floor(rng() * peers.length)]!);
+    const oddsBoot = refitOdds(peerSample);
     const boot = scored
-      .map((s) => ({ slug: s.p.slug, implied: Math.max(1, Math.round(Math.pow(10, w[0]! + w[1]! * Math.log10(s.p.tvl_usd)) * s.odds)) }))
+      .map((s) => ({
+        slug: s.p.slug,
+        implied: Math.max(1, Math.round(Math.pow(10, w[0]! + w[1]! * Math.log10(s.p.tvl_usd)) * clamp(oddsBoot(s.p), 0.01, 0.99))),
+      }))
       .sort((a, b2) => b2.implied - a.implied || (a.slug < b2.slug ? -1 : a.slug > b2.slug ? 1 : 0));
     boot.forEach((row, i) => rankSamples.get(row.slug)!.push(i + 1));
   }
@@ -1140,7 +1388,7 @@ export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     off_list_size: board.filter((r) => r.off_list).length,
     live_size: comps.length,
     validation,
-    rows: board.map((r) => radarRow(r, snapshot.watchlist.includes(r.slug))),
+    rows: board.map((r) => radarRow(r, snapshot.watchlist.includes(r.slug), explainOdds(index.get(r.slug)!))),
     comps: comps
       .map((p) => {
         const fitted = Math.pow(10, valueFit.intercept + valueFit.slope * Math.log10(p.tvl_usd));
@@ -1162,8 +1410,8 @@ export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   return { board, radar };
 }
 
-/** A board row's compact form for data.js. */
-export function radarRow(row: BoardRow, onWatchlist: boolean): RadarRow {
+/** A board row's compact form for data.js, with its odds evidence. */
+export function radarRow(row: BoardRow, onWatchlist: boolean, evidence: RowEvidence): RadarRow {
   return {
     rank: row.rank,
     slug: row.slug,
@@ -1195,6 +1443,12 @@ export function radarRow(row: BoardRow, onWatchlist: boolean): RadarRow {
     on_watchlist: onWatchlist,
     off_list: row.off_list,
     farm_steps: row.farm_steps,
+    family: evidence.family,
+    family_peers: evidence.family_peers,
+    family_share: evidence.family_share,
+    category_peers: evidence.category_peers,
+    odds_contrib: evidence.odds_contrib,
+    odds_logit: evidence.odds_logit,
   };
 }
 

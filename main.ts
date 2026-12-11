@@ -3,7 +3,7 @@
 //
 // Reads the sealed snapshot (DefiLlama's protocol index, frozen by the
 // house) from /input/snapshot.json (or --input <file|dir>), scores every
-// pre-token protocol with the radar-3 model in lib/model.ts, and writes:
+// pre-token protocol with the radar-4 model in lib/model.ts, and writes:
 //   /output/board.json    the ranked board (watchlist + off-list + early radar)
 //   /output/data.js       the same board, compact, for the dashboard
 //   /output/dashboard/   a copy of this repository's dashboard/, with the
@@ -86,12 +86,30 @@ const v = radar.validation;
 const top = board[0]!;
 /** The fitted headline numbers, baked into index.html so the dossier's text carries them. */
 const tokens: Record<string, string> = {
+  MODEL_VERSION: radar.model_version,
   FIT_FORMULA: `log10(mcap) = ${v.value.intercept} + ${v.value.slope} x log10(TVL)`,
   VALUE_MISS: `walk-forward x${v.value.wf_miss} (flat x${v.value.flat_wf}) · leave-one-out x${v.value.loo_miss} (flat x${v.value.flat_loo})`,
   ODDS_NUMBERS: `10-fold Brier ${v.odds.brier_cv} · AUC ${v.odds.auc_cv}; walk-forward Brier ${v.odds.brier_wf} · AUC ${v.odds.auc_wf}`,
-  COVERAGE_LINE: `${board.length} rows: ${radar.watchlist_size} watchlist + ${radar.off_list_size} off-list + ${radar.early_size} early · 758 protocols accounted for`,
+  CLEAN_LINE: `clean-category peers (${v.odds.clean_n}, base rate ${v.odds.clean_base_rate}): Brier ${v.odds.clean_brier_cv} · AUC ${v.odds.clean_auc_cv}`,
+  COVERAGE_LINE: `${board.length} rows: ${radar.watchlist_size} watchlist + ${radar.off_list_size} off-list + ${radar.early_size} early · ${snapshot.protocols.length} protocols accounted for`,
   TOP_ROW: `${top.name} at $${Math.round(top.implied_value_usd / 1e6)}M implied`,
+  BOARD_TOTAL: `$${Math.round(v.board_total_usd / 1e6)}M implied across the board`,
   FARM_LINE: `${v.farm_count} FARM · ${v.marginal_count} marginal · ${v.skip_count} skip at a $${v.farm.deposit_usd} deposit`,
+  N_COMPS: String(v.value.n_comps),
+  N_PEERS: String(v.odds.n_peers),
+  FEATURES_LINE: v.odds.features
+    .map(
+      (f) =>
+        ({
+          age_y: 'years tracked',
+          famshare: 'category-family token share',
+          size: 'size (ln TVL)',
+          growth: '7-day TVL change',
+          cat_n: 'category size (ln peers)',
+          on_eth: 'on Ethereum',
+        })[f] ?? f,
+    )
+    .join(', '),
 };
 const dashboardFiles = copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
 const indexPath = join(out, 'dashboard', 'index.html');
