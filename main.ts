@@ -3,17 +3,18 @@
 //
 // Reads the sealed snapshot (DefiLlama's protocol index, frozen by the
 // house) from /input/snapshot.json (or --input <file|dir>), scores every
-// pre-token protocol with the radar-2 model in lib/model.ts, and writes:
-//   /output/board.json    the ranked board (watchlist + early radar)
+// pre-token protocol with the radar-3 model in lib/model.ts, and writes:
+//   /output/board.json    the ranked board (watchlist + off-list + early radar)
 //   /output/data.js       the same board, compact, for the dashboard
-//   /output/dashboard/   a copy of this repository's dashboard/
+//   /output/dashboard/   a copy of this repository's dashboard/, with the
+//                          fitted headline numbers baked into index.html
 //   /output/screenshots/ a copy of this repository's screenshots/
 //   /output/dossier.json the judge's dossier, built with the vendored
 //                          make.fun library (vendor/makefun-board.ts)
 //
-// The run is deterministic: fixed sort orders, no randomness, no wall
-// clock, no network. Two runs over the same snapshot write identical
-// bytes, which is what the grader checks.
+// The run is deterministic: fixed sort orders, a fixed-seed bootstrap, no
+// randomness, no wall clock, no network. Two runs over the same snapshot
+// write identical bytes, which is what the grader checks.
 //
 // Local run:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json>
@@ -74,7 +75,27 @@ function copyFiles(from: string, to: string): string[] {
   return copied;
 }
 
+const v = radar.validation;
+const top = board[0]!;
+/** The fitted headline numbers, baked into index.html so the dossier's text carries them. */
+const tokens: Record<string, string> = {
+  FIT_FORMULA: `log10(mcap) = ${v.value.intercept} + ${v.value.slope} x log10(TVL)`,
+  VALUE_MISS: `walk-forward x${v.value.wf_miss} (flat x${v.value.flat_wf}) · leave-one-out x${v.value.loo_miss} (flat x${v.value.flat_loo})`,
+  ODDS_NUMBERS: `10-fold Brier ${v.odds.brier_cv} · AUC ${v.odds.auc_cv}; walk-forward Brier ${v.odds.brier_wf} · AUC ${v.odds.auc_wf}`,
+  COVERAGE_LINE: `${board.length} rows: ${radar.watchlist_size} watchlist + ${radar.off_list_size} off-list + ${radar.early_size} early · 758 protocols accounted for`,
+  TOP_ROW: `${top.name} at $${Math.round(top.implied_value_usd / 1e6)}M implied`,
+  FARM_LINE: `${v.farm_count} FARM · ${v.marginal_count} marginal · ${v.skip_count} skip at a $${v.farm.deposit_usd} deposit`,
+};
 const dashboardFiles = copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
+const indexPath = join(out, 'dashboard', 'index.html');
+let indexText = readFileSync(indexPath, 'utf8');
+for (const [key, value] of Object.entries(tokens)) indexText = indexText.replaceAll(`{{${key}}}`, value);
+if (indexText.includes('{{')) {
+  process.stderr.write('token radar: index.html still holds an unfilled {{token}} after the build\n');
+  process.exit(1);
+}
+writeFileSync(indexPath, indexText);
+
 const shots = copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
 if (shots.length < 3) {
   process.stderr.write(`token radar: screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 3, the board, a detail view and a filtered view\n`);
@@ -98,6 +119,9 @@ writeFileSync(
 );
 
 process.stdout.write(
-  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
+  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.off_list_size} off-list, ${radar.live_size} priced comps)\n` +
+    `token radar: value curve log10(mcap) = ${v.value.intercept} + ${v.value.slope} x log10(TVL), held-out miss x${v.value.wf_miss} walk-forward / x${v.value.loo_miss} leave-one-out\n` +
+    `token radar: token odds on ${v.odds.n_peers} dated peers, 10-fold Brier ${v.odds.brier_cv} AUC ${v.odds.auc_cv}, walk-forward Brier ${v.odds.brier_wf} AUC ${v.odds.auc_wf}\n` +
+    `token radar: top ${top.name} $${top.implied_value_usd.toLocaleString('en-US')} implied; farm ${v.farm_count} / marginal ${v.marginal_count} / skip ${v.skip_count}; checksum ${v.checksum}\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dashboardFiles.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );

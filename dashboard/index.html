@@ -8,7 +8,14 @@
 </head>
 <body>
 <a class="skip" href="#board">Skip to the board</a>
-<main id="board" tabindex="-1" aria-busy="true"></main>
+<main id="board" tabindex="-1" aria-busy="true">
+<section class="summary">
+<h1>Token Launch Radar</h1>
+<p>Implied value = value if a token launches &times; token odds. {{FIT_FORMULA}}, fitted on 92 priced comps. {{VALUE_MISS}}. {{ODDS_NUMBERS}}. {{COVERAGE_LINE}}. Top of the board: {{TOP_ROW}}. {{FARM_LINE}}.</p>
+<p class="sub">Every coefficient is fitted on this snapshot and tested held-out; the odds are the peers&rsquo; record, not a forecast that a token will launch. Implied value is a model, not a price.</p>
+</section>
+<div id="app"></div>
+</main>
 <script src="../data.js"></script>
 <script src="app.js"></script>
 </body>
