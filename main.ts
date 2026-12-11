@@ -19,7 +19,7 @@
 // Local run:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json>
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { boardIssue, buildRadar, dataScript, parseSnapshot } from './lib/model.ts';
@@ -69,7 +69,14 @@ function copyFiles(from: string, to: string): string[] {
     if (name.startsWith('.')) continue;
     const path = join(from, name);
     if (!statSync(path).isFile()) continue;
-    copyFileSync(path, join(to, name));
+    const dest = join(to, name);
+    copyFileSync(path, dest);
+    // The grader runs from a read-only copy (0444 files), and copyFileSync
+    // keeps the source mode, so a copied file comes out read-only: make it
+    // writable before anything later rewrites it (index.html gets its
+    // headline numbers baked in below). Without this the write fails
+    // EACCES and the run exits 1 in the sandbox, while it passes locally.
+    chmodSync(dest, 0o644);
     copied.push(name);
   }
   return copied;
