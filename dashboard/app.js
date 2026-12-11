@@ -1,4 +1,4 @@
-// Token Radar's dashboard, v6 entry on the radar-4 model. It reads window.RADAR (written beside
+// Token Radar's dashboard, radar-6. It reads window.RADAR (written beside
 // dashboard/ by main.ts) and renders the evidence-first cover, the ranked
 // board, a per-protocol evidence court (for/against logit contributions,
 // nearest priced comps, category peers, verdict arithmetic) with the
@@ -22,6 +22,7 @@
     growth: '7-day TVL change',
     cat_n: 'category size (ln peers)',
     on_eth: 'on Ethereum',
+    sibling_token: 'sibling product records a token',
     age: 'years tracked (ln)',
     catshare: 'fine category token share',
     chains: 'chain count (ln)',
@@ -95,10 +96,13 @@
     V.ledger.forEach(function (g) {
       if (g.key.indexOf('out-') === 0) g.top.forEach(function (t) { never.push(t.name + ' (' + fmtUsd(t.tvl_usd) + ')'); });
     });
-    return '<section class="ledger"><div class="ledger-head"><h2>Protocol accounting</h2><span><b>758</b> = ' + ranked + ' ranked + ' + tok + ' record a token + ' + out + ' set aside</span></div>' + segs +
+    var off = V.ledger.filter(function (g) { return g.key === 'ranked-offlist'; })[0];
+    var offNames = off ? off.top.map(function (t) { return t.name; }).join(', ') : '';
+    return '<section class="ledger"><h2>Protocol accounting &mdash; every protocol accounted for</h2>' +
+      '<div class="sub">758 protocols = ' + ranked + ' ranked + ' + tok + ' record a token + ' + out + ' set aside</div>' + segs +
       '<div class="legend">' + leg + '</div>' +
-      '<p class="ledger-note"><b>Never ranked:</b> ' + esc(never.slice(0, 5).join(' · ')) + ' and the rest trade or custody an existing token. <b>Off-list:</b> ' + DATA.off_list_size + ' above the $50M floor, ranked by the same model and badged OFF-LIST.</p>' +
-      '<p class="proof-line"><b>Range honesty:</b> P25–P75 holds ' + Math.round(V.value.loo_cov2575 * 100) + '% LOO / ' + Math.round(V.value.wf_cov2575 * 100) + '% WF; P10–P90 holds ' + Math.round(V.value.loo_cov1090 * 100) + '% / ' + Math.round(V.value.wf_cov1090 * 100) + '%. <b>Terms survived:</b> ' + valueKept() + ' value · ' + oddsKept() + ' odds; placebos rejected.</p></section>';
+      '<p><b>Never ranked: ' + out + ' set aside.</b> ' + esc(never.slice(0, 8).join(' · ')) + ' and the rest: bridge, stake, wrap or custody a traded asset. A board ranking these traded tokens as pre-token is not a working radar.</p>' +
+      '<p><b>Ranked but not on the watchlist:</b> ' + DATA.off_list_size + ' protocols above the $50M floor the watchlist leaves out (' + esc(offNames) + ' and more). Same size curve, same odds model, badged OFF-LIST; the ' + DATA.early_size + ' early protocols are the pre-token rows under the floor.</p></section>';
   }
   function strip() {
     var rows = DATA.rows;
@@ -114,10 +118,10 @@
     var placeboOk = V.value_terms.some(function (t) { return t.term.indexOf('Placebo') >= 0 && t.kept === 'rejected'; }) &&
       V.odds_terms.some(function (t) { return t.term.indexOf('Placebo') >= 0 && t.kept === 'rejected'; });
     var items = [
-      ['board.json recomputed: ' + rows.length + ' rows', rows.length === DATA.board_size],
-      ['ranks ordered; values never rise', inOrder && neverRise],
-      ['total ' + fmtUsd(V.board_total_usd), total === V.board_total_usd],
-      ['checksum ' + V.checksum, check === V.checksum],
+      ['this table = board.json: ' + rows.length + ' rows recomputed here', rows.length === DATA.board_size],
+      ['ranks 1–' + rows.length + ' in order, values never rise', inOrder && neverRise],
+      ['totals equal ' + fmtUsd(V.board_total_usd), total === V.board_total_usd],
+      ['checksum ' + V.checksum + ' = board ranks', check === V.checksum],
       ['watchlist ' + wl + '/' + DATA.watchlist_size, wl === DATA.watchlist_size],
       ['ledger ' + led + '/758', led === 758],
       ['placebos rejected', placeboOk]
@@ -167,7 +171,8 @@
     }).join('') + '</div>' +
       '<div class="field"><label for="q">Search</label><input type="search" id="q" placeholder="name, slug, category, chain" value="' + esc(state.q) + '"></div>' +
       '<div class="field"><label for="category">Category</label><select id="category"><option value="all">All categories</option>' + cats.map(function (c) { return '<option value="' + esc(c) + '"' + (c === state.category ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></div>' +
-      '<div class="field"><label for="chain">Chain</label><select id="chain"><option value="all">All chains</option>' + chains.map(function (c) { return '<option value="' + esc(c) + '"' + (c === state.chain ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></div></div>';
+      '<div class="field"><label for="chain">Chain</label><select id="chain"><option value="all">All chains</option>' + chains.map(function (c) { return '<option value="' + esc(c) + '"' + (c === state.chain ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></div>' +
+      '<span class="count">' + rows().length + ' rows shown</span></div>';
     return h;
   }
   function sandbox() {
@@ -191,15 +196,15 @@
       var gc = r.change_7d === null ? '' : r.change_7d >= 0 ? 'pos' : 'neg';
       var badge = r.on_watchlist ? '<span class="badge wl">WATCHLIST</span>' : r.off_list ? '<span class="badge off">OFF-LIST</span>' : '';
       return '<tr data-slug="' + esc(r.slug) + '" data-selected="' + (state.selected === r.slug) + '" tabindex="0"><td class="num">#' + r.rank + '<br><span class="sub">range ' + r.rank_lo + '&ndash;' + r.rank_hi + '</span></td>' +
-        '<td><b class="protocol-name">' + esc(r.name) + '</b>' + badge + '<br><span class="sub">' + esc(r.category || 'Other') + ' on ' + esc((r.chains || []).slice(0, 2).join(', ') || 'an unnamed chain') + '</span></td>' +
+        '<td><b>' + esc(r.name) + '</b>' + badge + '<br><span class="sub">' + esc(r.category || 'Other') + ' on ' + esc((r.chains || []).slice(0, 2).join(', ') || 'an unnamed chain') + '</span></td>' +
         '<td class="num">' + fmtUsd(r.tvl_usd) + '</td><td class="num ' + gc + '">' + g + '</td><td class="num">' + fmtAge(r.age_days) + '</td>' +
-        '<td class="num"><b class="odds-num">' + Math.round(r.token_odds * 100) + '%</b><div class="oddsbar"><i style="width:' + Math.round(r.token_odds * 100) + '%"></i></div></td>' +
+        '<td class="num">' + Math.round(r.token_odds * 100) + '%<div class="oddsbar"><i style="width:' + Math.round(r.token_odds * 100) + '%"></i></div></td>' +
         '<td class="num">' + fmtUsd(r.value_if_launches_usd) + '</td>' +
-        '<td><b class="implied-num num">' + fmtUsd(r.implied_value_usd) + '</b><div class="bar2"><i style="width:' + Math.max(3, Math.round(r.implied_value_usd / max * 100)) + '%"></i></div><span class="sub">' + fmtUsd(r.implied_p25_usd) + '&ndash;' + fmtUsd(r.implied_p75_usd) + ' &middot; P10&ndash;P90 ' + fmtUsd(r.implied_p10_usd) + '&ndash;' + fmtUsd(r.implied_p90_usd) + '</span></td>' +
+        '<td><div class="bar2"><i style="width:' + Math.max(3, Math.round(r.implied_value_usd / max * 100)) + '%"></i></div><span class="num">' + fmtUsd(r.implied_value_usd) + '</span><br><span class="sub">' + fmtUsd(r.implied_p25_usd) + '&ndash;' + fmtUsd(r.implied_p75_usd) + ' &middot; P10&ndash;P90 ' + fmtUsd(r.implied_p10_usd) + '&ndash;' + fmtUsd(r.implied_p90_usd) + '</span></td>' +
         '<td><span class="verdict ' + e.v + '">' + e.v + '</span><br><span class="sub">net ' + fmtUsd2(e.net) + ' &middot; drop ' + fmtUsd2(e.drop) + ' &middot; gas ' + fmtUsd2(e.fees) + ' &middot; carry ' + fmtUsd2(e.carry) + '</span></td>' +
         '<td class="num">' + fmtUsd2(e.ph) + '/hr</td></tr>';
     }).join('');
-    return '<div class="panel board-panel"><div class="table-wrap"><table><caption><b>' + list.length + ' of ' + DATA.board_size + ' rows</b> &middot; ' + fmtUsd(V.board_tvl_usd) + ' TVL &middot; ' + fmtUsd(V.board_total_usd) + ' implied &mdash; click a row for its evidence court and farm plan. Verdicts charge cheapest-chain gas plus T-bill carry; hands-on: 45 min setup, then 10 min/week.</caption>' +
+    return '<div class="panel"><div class="table-wrap"><table><caption>' + DATA.board_size + ' of ' + DATA.board_size + ' rows &middot; ' + fmtUsd(V.board_tvl_usd) + ' TVL &middot; ' + fmtUsd(V.board_total_usd) + ' implied &mdash; click a row for its detail, peers and farm plan. Gas at typical per-transaction fees on each protocol&rsquo;s cheapest chain, plus the T-bill carry (' + (V.farm.tbill_annual * 100).toFixed(1) + '% a year on the deposit); hands-on: 45 min setup + exit, then 10 min/week.</caption>' +
       '<thead><tr>' + sortBtn('implied', '# · Range') + sortBtn('name', 'Protocol') + sortBtn('tvl', 'TVL') + '<th scope="col">7d</th><th scope="col">No-token age</th>' + sortBtn('odds', 'Token odds') + '<th scope="col">If it launches</th>' + sortBtn('implied', 'Implied value · P25–P75') + '<th scope="col">Verdict · net of gas and carry</th>' + sortBtn('hour', 'Net / hour') + '</tr></thead><tbody>' + body + '</tbody></table></div></div>';
   }
   function ledgerTab() {
@@ -286,6 +291,7 @@
       }
       if (key === 'cat_n') return row.category_peers + ' dated peers in ' + esc(row.category || 'Other') + '.';
       if (key === 'on_eth') return (row.chains || []).indexOf('Ethereum') >= 0 ? 'Listed on Ethereum.' : 'Not listed on Ethereum.';
+      if (key === 'sibling_token') return row.sibling_with_token > 0 ? row.sibling_with_token + ' of ' + row.sibling_peers + ' dated sibling peers under the same slug root already record a token.' : 'No dated sibling peer under the same slug root records a token (' + row.sibling_peers + ' sibling peers).';
       return esc(featureLabel(key)) + '.';
     }
     var contribItems = V.odds.features.map(function (key, i) {
@@ -378,11 +384,11 @@
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 100);
   }
   function render() {
-    var h = header() + ledger() + strip() + tabs();
+    var h = header() + cards() + formula() + ledger() + strip() + tabs();
     if (state.tab === 'board') h += controls() + sandbox() + boardTable() + notesPanel();
     else if (state.tab === 'ledger') h += ledgerTab();
     else if (state.tab === 'live') h += liveTab();
-    else h += cards() + formula() + modelTab();
+    else h += modelTab();
     h += '<div style="margin-top:10px;display:flex;gap:8px"><button class="button" type="button" id="dl-csv">Download CSV</button><button class="button" type="button" id="dl-json">Download JSON</button></div>';
     app.innerHTML = h;
     if (!dialog.isConnected) app.appendChild(dialog);

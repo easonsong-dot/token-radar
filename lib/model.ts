@@ -1,4 +1,4 @@
-// Token Radar's model, version radar-4: one sealed snapshot of the protocol
+// Token Radar's model, version radar-6: one sealed snapshot of the protocol
 // universe in, one ranked board out. Every coefficient is fitted on this
 // snapshot and tested held-out; nothing is a hardcoded list of names.
 //
@@ -12,7 +12,8 @@
 //                     listing date that could rank or already record a
 //                     token): years tracked, the token share of the
 //                     protocol's category family, size, 7-day growth,
-//                     category size and Ethereum presence. Categories are
+//                     category size, Ethereum presence and whether a sibling product
+//                     under the same slug root already records a token. Categories are
 //                     grouped into families by what the protocol does; a
 //                     category joins its family only when at least 10 dated
 //                     peers carry it (counts from the snapshot, never
@@ -227,6 +228,8 @@ export interface RowEvidence {
   family_peers: number;
   family_share: number;
   category_peers: number;
+  sibling_peers: number;
+  sibling_with_token: number;
   odds_contrib: number[];
   odds_logit: number;
 }
@@ -267,6 +270,8 @@ export interface RadarRow {
   family_peers: number;
   family_share: number;
   category_peers: number;
+  sibling_peers: number;
+  sibling_with_token: number;
   odds_contrib: number[];
   odds_logit: number;
 }
@@ -310,7 +315,7 @@ export class SnapshotError extends Error {
 }
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-4';
+export const MODEL_VERSION = 'radar-6';
 
 /** The farm plan's stated assumptions. */
 export const FARM: FarmEconomics = {
@@ -790,11 +795,25 @@ interface OddsContext {
   catShare: Map<string, number>;
   catN: Map<string, number>;
   chainShare: Map<string, number>;
+  siblingByRoot: Map<string, { peers: number; withToken: number }>;
+  trainingBySlug: Map<string, { count: number; token: number }>;
 }
 
 /** A protocol's category family under a mapping; unmapped categories pool into Other. */
 function familyOf(p: SnapshotProtocol, mapping: Map<string, string>): string {
   return mapping.get(p.category ?? '') ?? 'Other';
+}
+
+/** The brand root a sibling product shares: the slug's first hyphen token. */
+function slugRoot(p: SnapshotProtocol): string {
+  return p.slug.toLowerCase().split('-')[0]!;
+}
+
+/** Sibling dated peers in a context, excluding the protocol itself when it is a training row. */
+function siblingCounts(p: SnapshotProtocol, ctx: OddsContext): { peers: number; withToken: number } {
+  const all = ctx.siblingByRoot.get(slugRoot(p)) ?? { peers: 0, withToken: 0 };
+  const own = ctx.trainingBySlug.get(p.slug);
+  return own === undefined ? all : { peers: Math.max(0, all.peers - own.count), withToken: Math.max(0, all.withToken - own.count * own.token) };
 }
 
 /** The family mapping for a peer set: fixed assignments, kept only where enough dated peers carry the category. */
@@ -835,6 +854,14 @@ function oddsContext(rows: SnapshotProtocol[], y: number[], mapping: Map<string,
       chainY.push(y[i]!);
     }
   });
+  const siblingByRoot = new Map<string, { peers: number; withToken: number }>();
+  rows.forEach((p, i) => {
+    const root = slugRoot(p);
+    const cur = siblingByRoot.get(root) ?? { peers: 0, withToken: 0 };
+    cur.peers++;
+    cur.withToken += y[i]!;
+    siblingByRoot.set(root, cur);
+  });
   return {
     glob,
     mapping,
@@ -842,6 +869,10 @@ function oddsContext(rows: SnapshotProtocol[], y: number[], mapping: Map<string,
     catShare: shrunkShares(rows, y, (p) => p.category ?? 'Other', glob),
     catN,
     chainShare: shrunkShares(chainRows, chainY, (p) => p.category ?? 'Other', glob),
+    siblingByRoot,
+    trainingBySlug: new Map(
+      rows.map((p, i) => [p.slug, { count: rows.filter((q) => q.slug === p.slug).length, token: y[i]! }]),
+    ),
   };
 }
 
@@ -860,6 +891,7 @@ const ODDS_FEATURES: OddsFeature[] = [
   { key: 'growth', label: '+ 7-day TVL change', value: (p) => clamp(finite(p.change_7d, 0), -60, 120) },
   { key: 'cat_n', label: '+ Category size, ln peers', value: (p, ctx) => Math.log(ctx.catN.get(p.category ?? 'Other') ?? 1) },
   { key: 'on_eth', label: '+ On Ethereum', value: (p) => (p.chains.includes('Ethereum') ? 1 : 0) },
+  { key: 'sibling_token', label: '+ Sibling product records a token', value: (p, ctx) => (siblingCounts(p, ctx).withToken > 0 ? 1 : 0) },
   { key: 'age', label: '+ Years tracked, ln (alternative form)', value: (p, _c, asOf) => Math.log(Math.max(ageDays(asOf, p.listed_at) ?? 365, 30) / 365) },
   { key: 'catshare', label: '+ Fine category token share, shrunk', value: (p, ctx) => ctx.catShare.get(p.category ?? 'Other') ?? 0 },
   { key: 'chains', label: '+ Chain count, ln', value: (p) => Math.log(Math.max(p.chains.length, 1)) },
@@ -925,7 +957,7 @@ function fitLogistic(x: number[][], y: number[]): { w: number[]; mu: number[]; s
         bvec[ii]! += wt[i]! * row[ii]! * z[i]!;
       }
     }
-    for (let j = 1; j <= k; j++) a[j]![j]! += 1 / n;
+    for (let j = 1; j <= k; j++) a[j]![j]! += 1;
     w = solve(a, bvec);
   }
   return { w, mu: [0, ...mu], sd: [1, ...sd] };
@@ -1046,6 +1078,8 @@ function fitOdds(peers: SnapshotProtocol[], asOf: string): {
       family_peers: familyCounts.get(family) ?? 0,
       family_share: round3(ctxAll.famShare.get(family) ?? ctxAll.glob),
       category_peers: ctxAll.catN.get(p.category ?? 'Other') ?? 0,
+      sibling_peers: siblingCounts(p, ctxAll).peers,
+      sibling_with_token: siblingCounts(p, ctxAll).withToken,
       odds_contrib: contrib.map((v) => round3(v)),
       odds_logit: round3(final.w[0]! + contrib.reduce((s, v) => s + v, 0)),
     };
@@ -1053,6 +1087,11 @@ function fitOdds(peers: SnapshotProtocol[], asOf: string): {
   const refit = (sample: SnapshotProtocol[]): ((p: SnapshotProtocol) => number) => {
     const sampleY = sample.map((p) => (hasToken(p) ? 1 : 0));
     const ctx = oddsContext(sample, sampleY, mapping);
+    // Sibling status is an observed covariate, not an aggregate estimated
+    // from the bootstrap sample: keep the full peer set's sibling counts so
+    // a resample that happens to omit the sibling does not erase the fact.
+    ctx.siblingByRoot = ctxAll.siblingByRoot;
+    ctx.trainingBySlug = ctxAll.trainingBySlug;
     const fit = fitLogistic(sample.map((p) => feats.map((f) => f.value(p, ctx, asOf))), sampleY);
     return (p: SnapshotProtocol) => predictLogistic(feats.map((f) => f.value(p, ctx, asOf)), fit);
   };
@@ -1447,6 +1486,8 @@ export function radarRow(row: BoardRow, onWatchlist: boolean, evidence: RowEvide
     family_peers: evidence.family_peers,
     family_share: evidence.family_share,
     category_peers: evidence.category_peers,
+    sibling_peers: evidence.sibling_peers,
+    sibling_with_token: evidence.sibling_with_token,
     odds_contrib: evidence.odds_contrib,
     odds_logit: evidence.odds_logit,
   };
