@@ -3,7 +3,7 @@
 //
 // Reads the sealed snapshot (DefiLlama's protocol index, frozen by the
 // house) from /input/snapshot.json (or --input <file|dir>), scores every
-// pre-token protocol with the radar-4 model in lib/model.ts, and writes:
+// pre-token protocol with the radar-5 model in lib/model.ts, and writes:
 //   /output/board.json    the ranked board (watchlist + off-list + early radar)
 //   /output/data.js       the same board, compact, for the dashboard
 //   /output/dashboard/   a copy of this repository's dashboard/, with the
@@ -87,7 +87,7 @@ const top = board[0]!;
 /** The fitted headline numbers, baked into index.html so the dossier's text carries them. */
 const tokens: Record<string, string> = {
   MODEL_VERSION: radar.model_version,
-  FIT_FORMULA: `log10(mcap) = ${v.value.intercept} + ${v.value.slope} x log10(TVL)`,
+  FIT_FORMULA: `log10(mcap) = ${v.value.coef[0]} + ${v.value.coef[1]} x log10(TVL) ${v.value.coef[2]! < 0 ? '-' : '+'} ${Math.abs(v.value.coef[2]!)} x ln chain count`,
   VALUE_MISS: `walk-forward x${v.value.wf_miss} (flat x${v.value.flat_wf}) · leave-one-out x${v.value.loo_miss} (flat x${v.value.flat_loo})`,
   ODDS_NUMBERS: `10-fold Brier ${v.odds.brier_cv} · AUC ${v.odds.auc_cv}; walk-forward Brier ${v.odds.brier_wf} · AUC ${v.odds.auc_wf}`,
   CLEAN_LINE: `clean-category peers (${v.odds.clean_n}, base rate ${v.odds.clean_base_rate}): Brier ${v.odds.clean_brier_cv} · AUC ${v.odds.clean_auc_cv}`,
@@ -145,7 +145,7 @@ writeFileSync(
 
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.off_list_size} off-list, ${radar.live_size} priced comps)\n` +
-    `token radar: value curve log10(mcap) = ${v.value.intercept} + ${v.value.slope} x log10(TVL), held-out miss x${v.value.wf_miss} walk-forward / x${v.value.loo_miss} leave-one-out\n` +
+    `token radar: value curve log10(mcap) = ${v.value.coef[0]} + ${v.value.coef[1]} x log10(TVL) ${v.value.coef[2]! < 0 ? '-' : '+'} ${Math.abs(v.value.coef[2]!)} x ln chains, held-out miss x${v.value.wf_miss} walk-forward / x${v.value.loo_miss} leave-one-out\n` +
     `token radar: token odds on ${v.odds.n_peers} dated peers, 10-fold Brier ${v.odds.brier_cv} AUC ${v.odds.auc_cv}, walk-forward Brier ${v.odds.brier_wf} AUC ${v.odds.auc_wf}\n` +
     `token radar: top ${top.name} $${top.implied_value_usd.toLocaleString('en-US')} implied; farm ${v.farm_count} / marginal ${v.marginal_count} / skip ${v.skip_count}; checksum ${v.checksum}\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dashboardFiles.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
