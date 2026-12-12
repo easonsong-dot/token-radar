@@ -20,9 +20,11 @@
     famshare: 'category-family token share',
     size: 'size (ln TVL)',
     growth: '7-day TVL change',
-    cat_n: 'category size (ln peers)',
+    cat_n: 'category size (ln protocols)',
     on_eth: 'on Ethereum',
     sibling_token: 'sibling product records a token',
+    sib_count: 'how many sibling products record a token',
+    sib_exists: 'has a sibling product',
     age: 'years tracked (ln)',
     catshare: 'fine category token share',
     chains: 'chain count (ln)',
@@ -289,9 +291,11 @@
         var peerMean = gi >= 0 ? V.odds.mu[gi + 1] : 0;
         return fmtPct(row.change_7d) + ' TVL in 7 days vs a peer mean of ' + peerMean.toFixed(1) + '%; the fitted sign is negative, so hotter than peers lowers the odds and cooler raises them.';
       }
-      if (key === 'cat_n') return row.category_peers + ' dated peers in ' + esc(row.category || 'Other') + '.';
+      if (key === 'cat_n') return row.category_peers + ' protocols in ' + esc(row.category || 'Other') + ' across the snapshot.';
       if (key === 'on_eth') return (row.chains || []).indexOf('Ethereum') >= 0 ? 'Listed on Ethereum.' : 'Not listed on Ethereum.';
-      if (key === 'sibling_token') return row.sibling_with_token > 0 ? row.sibling_with_token + ' of ' + row.sibling_peers + ' dated sibling peers under the same slug root already record a token.' : 'No dated sibling peer under the same slug root records a token (' + row.sibling_peers + ' sibling peers).';
+      if (key === 'sibling_token') return row.sibling_with_token > 0 ? row.sibling_with_token + ' of ' + row.sibling_peers + ' sibling products under the same slug root already record a token.' : 'No sibling product under the same slug root records a token (' + row.sibling_peers + ' sibling products in the snapshot).';
+      if (key === 'sib_count') return row.sibling_with_token + ' sibling product' + (row.sibling_with_token === 1 ? '' : 's') + ' under the same slug root record a token, of ' + row.sibling_peers + ' in the snapshot.';
+      if (key === 'sib_exists') return row.sibling_peers > 0 ? 'The brand runs ' + row.sibling_peers + ' other product' + (row.sibling_peers === 1 ? '' : 's') + ' under the same slug root in the snapshot.' : 'No other product under the same slug root in the snapshot.';
       return esc(featureLabel(key)) + '.';
     }
     var contribItems = V.odds.features.map(function (key, i) {

@@ -1,4 +1,4 @@
-// Token Radar's model, version radar-6: one sealed snapshot of the protocol
+// Token Radar's model, version radar-7: one sealed snapshot of the protocol
 // universe in, one ranked board out. Every coefficient is fitted on this
 // snapshot and tested held-out; nothing is a hardcoded list of names.
 //
@@ -12,15 +12,22 @@
 //                     listing date that could rank or already record a
 //                     token): years tracked, the token share of the
 //                     protocol's category family, size, 7-day growth,
-//                     category size, Ethereum presence and whether a sibling product
-//                     under the same slug root already records a token. Categories are
+//                     category size across the snapshot, Ethereum
+//                     presence, and the sibling products under the same
+//                     slug root anywhere in the snapshot — whether one
+//                     records a token, how many do, and whether the
+//                     brand has a sibling product at all. Categories are
 //                     grouped into families by what the protocol does; a
 //                     category joins its family only when at least 10 dated
 //                     peers carry it (counts from the snapshot, never
 //                     outcomes), so no family share rests on a handful of
-//                     peers and the long tail pools into Other. The odds
-//                     are the peers' record, not a forecast that a token
-//                     will launch.
+//                     peers and the long tail pools into Other. Sibling
+//                     and category counts read the whole snapshot because
+//                     a brand's other products and a category's size are
+//                     observed facts, not held-out outcomes; inside each
+//                     held-out fold the dated peers contribute only their
+//                     training rows. The odds are the peers' record, not a
+//                     forecast that a token will launch.
 //   implied value     value if launches x token odds, ranked strongest
 //                     first. Intervals come from the fit's residuals;
 //                     rank ranges from 200 bootstrap refits of both the
@@ -315,7 +322,7 @@ export class SnapshotError extends Error {
 }
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-6';
+export const MODEL_VERSION = 'radar-7';
 
 /** The farm plan's stated assumptions. */
 export const FARM: FarmEconomics = {
@@ -782,11 +789,16 @@ function fitValueCurve(comps: SnapshotProtocol[], asOf: string): {
 
 /**
  * The odds context of a training set: shrunk token shares by family, by fine
- * category and by chain, plus category peer counts. Every aggregate is built
- * from the training rows only, so held-out rows never see their own outcome.
- * The family mapping itself comes from the whole snapshot's peer counts
- * (counts, never outcomes): a category joins its family only when at least
- * FAMILY_MIN_PEERS dated peers carry it.
+ * category and by chain, category protocol counts, and sibling products by
+ * slug root. Family, category and chain shares are built from the training
+ * rows only, so held-out rows never see their own outcome. Sibling products
+ * and category size also count the snapshot's non-peer protocols (undated,
+ * versioned, wrapped, bridge and exchange products): whether a brand's
+ * other product records a token and how many protocols a category holds are
+ * observed snapshot facts, and a non-peer is never a held-out row, so no
+ * held-out outcome enters. The family mapping itself comes from the whole
+ * snapshot's peer counts (counts, never outcomes): a category joins its
+ * family only when at least FAMILY_MIN_PEERS dated peers carry it.
  */
 interface OddsContext {
   glob: number;
@@ -796,7 +808,8 @@ interface OddsContext {
   catN: Map<string, number>;
   chainShare: Map<string, number>;
   siblingByRoot: Map<string, { peers: number; withToken: number }>;
-  trainingBySlug: Map<string, { count: number; token: number }>;
+  /** Own record of every protocol counted above, so a row never counts itself as its own sibling. */
+  countedBySlug: Map<string, { count: number; token: number }>;
 }
 
 /** A protocol's category family under a mapping; unmapped categories pool into Other. */
@@ -809,10 +822,10 @@ function slugRoot(p: SnapshotProtocol): string {
   return p.slug.toLowerCase().split('-')[0]!;
 }
 
-/** Sibling dated peers in a context, excluding the protocol itself when it is a training row. */
+/** Sibling products in a context, excluding the protocol itself when its own record was counted. */
 function siblingCounts(p: SnapshotProtocol, ctx: OddsContext): { peers: number; withToken: number } {
   const all = ctx.siblingByRoot.get(slugRoot(p)) ?? { peers: 0, withToken: 0 };
-  const own = ctx.trainingBySlug.get(p.slug);
+  const own = ctx.countedBySlug.get(p.slug);
   return own === undefined ? all : { peers: Math.max(0, all.peers - own.count), withToken: Math.max(0, all.withToken - own.count * own.token) };
 }
 
@@ -841,11 +854,12 @@ function shrunkShares(rows: SnapshotProtocol[], y: number[], keyOf: (p: Snapshot
   return out;
 }
 
-/** The odds context of a training set under a fixed family mapping. */
-function oddsContext(rows: SnapshotProtocol[], y: number[], mapping: Map<string, string>): OddsContext {
+/** The odds context of a training set under a fixed family mapping, with the snapshot's non-peer protocols counted for siblings and category size. */
+function oddsContext(rows: SnapshotProtocol[], y: number[], mapping: Map<string, string>, nonPeers: SnapshotProtocol[]): OddsContext {
   const glob = y.reduce((s, v) => s + v, 0) / y.length;
   const catN = new Map<string, number>();
   for (const p of rows) catN.set(p.category ?? 'Other', (catN.get(p.category ?? 'Other') ?? 0) + 1);
+  for (const p of nonPeers) catN.set(p.category ?? 'Other', (catN.get(p.category ?? 'Other') ?? 0) + 1);
   const chainRows: SnapshotProtocol[] = [];
   const chainY: number[] = [];
   rows.forEach((p, i) => {
@@ -855,13 +869,16 @@ function oddsContext(rows: SnapshotProtocol[], y: number[], mapping: Map<string,
     }
   });
   const siblingByRoot = new Map<string, { peers: number; withToken: number }>();
-  rows.forEach((p, i) => {
+  const countSibling = (p: SnapshotProtocol, token: number): void => {
     const root = slugRoot(p);
     const cur = siblingByRoot.get(root) ?? { peers: 0, withToken: 0 };
     cur.peers++;
-    cur.withToken += y[i]!;
+    cur.withToken += token;
     siblingByRoot.set(root, cur);
-  });
+  };
+  rows.forEach((p, i) => countSibling(p, y[i]!));
+  for (const p of nonPeers) countSibling(p, hasToken(p) ? 1 : 0);
+  const counted = [...rows.map((p, i) => ({ slug: p.slug, token: y[i]! })), ...nonPeers.map((p) => ({ slug: p.slug, token: hasToken(p) ? 1 : 0 }))];
   return {
     glob,
     mapping,
@@ -870,9 +887,7 @@ function oddsContext(rows: SnapshotProtocol[], y: number[], mapping: Map<string,
     catN,
     chainShare: shrunkShares(chainRows, chainY, (p) => p.category ?? 'Other', glob),
     siblingByRoot,
-    trainingBySlug: new Map(
-      rows.map((p, i) => [p.slug, { count: rows.filter((q) => q.slug === p.slug).length, token: y[i]! }]),
-    ),
+    countedBySlug: new Map(counted.map((c) => [c.slug, { count: counted.filter((q) => q.slug === c.slug).length, token: c.token }])),
   };
 }
 
@@ -889,9 +904,11 @@ const ODDS_FEATURES: OddsFeature[] = [
   { key: 'famshare', label: '+ Category-family token share, shrunk', value: (p, ctx) => ctx.famShare.get(familyOf(p, ctx.mapping)) ?? ctx.glob },
   { key: 'size', label: '+ Size, ln TVL', value: (p) => Math.log(p.tvl_usd) },
   { key: 'growth', label: '+ 7-day TVL change', value: (p) => clamp(finite(p.change_7d, 0), -60, 120) },
-  { key: 'cat_n', label: '+ Category size, ln peers', value: (p, ctx) => Math.log(ctx.catN.get(p.category ?? 'Other') ?? 1) },
+  { key: 'cat_n', label: '+ Category size, ln protocols in snapshot', value: (p, ctx) => Math.log(ctx.catN.get(p.category ?? 'Other') ?? 1) },
   { key: 'on_eth', label: '+ On Ethereum', value: (p) => (p.chains.includes('Ethereum') ? 1 : 0) },
   { key: 'sibling_token', label: '+ Sibling product records a token', value: (p, ctx) => (siblingCounts(p, ctx).withToken > 0 ? 1 : 0) },
+  { key: 'sib_count', label: '+ Sibling products recording a token, count', value: (p, ctx) => siblingCounts(p, ctx).withToken },
+  { key: 'sib_exists', label: '+ Has a sibling product in the snapshot', value: (p, ctx) => (siblingCounts(p, ctx).peers > 0 ? 1 : 0) },
   { key: 'age', label: '+ Years tracked, ln (alternative form)', value: (p, _c, asOf) => Math.log(Math.max(ageDays(asOf, p.listed_at) ?? 365, 30) / 365) },
   { key: 'catshare', label: '+ Fine category token share, shrunk', value: (p, ctx) => ctx.catShare.get(p.category ?? 'Other') ?? 0 },
   { key: 'chains', label: '+ Chain count, ln', value: (p) => Math.log(Math.max(p.chains.length, 1)) },
@@ -995,7 +1012,7 @@ function auc(pred: number[], y: number[]): number {
 }
 
 /** The odds fit, its terms table, a predictor, per-row evidence and a bootstrap refitter. */
-function fitOdds(peers: SnapshotProtocol[], asOf: string): {
+function fitOdds(peers: SnapshotProtocol[], nonPeers: SnapshotProtocol[], asOf: string): {
   fit: OddsFit;
   terms: OddsTermRow[];
   predict: (p: SnapshotProtocol) => number;
@@ -1018,12 +1035,12 @@ function fitOdds(peers: SnapshotProtocol[], asOf: string): {
     for (let fold = 0; fold < 10; fold++) {
       const te = sortedBySlug.filter((_, i) => i % 10 === fold);
       const tr = sortedBySlug.filter((_, i) => i % 10 !== fold);
-      const ctx = oddsContext(tr.map((i) => peers[i]!), tr.map((i) => y[i]!), mapping);
+      const ctx = oddsContext(tr.map((i) => peers[i]!), tr.map((i) => y[i]!), mapping, nonPeers);
       const xTr = tr.map((i) => feats.map((f) => f.value(peers[i]!, ctx, asOf)));
       const fit = fitLogistic(xTr, tr.map((i) => y[i]!));
       for (const i of te) cvPred[i] = predictLogistic(feats.map((f) => f.value(peers[i]!, ctx, asOf)), fit);
     }
-    const ctxTr = oddsContext(trainIdx.map((i) => peers[i]!), trainIdx.map((i) => y[i]!), mapping);
+    const ctxTr = oddsContext(trainIdx.map((i) => peers[i]!), trainIdx.map((i) => y[i]!), mapping, nonPeers);
     const xTr = trainIdx.map((i) => feats.map((f) => f.value(peers[i]!, ctxTr, asOf)));
     const fit = fitLogistic(xTr, trainIdx.map((i) => y[i]!));
     const wfPred = testIdx.map((i) => predictLogistic(feats.map((f) => f.value(peers[i]!, ctxTr, asOf)), fit));
@@ -1060,7 +1077,7 @@ function fitOdds(peers: SnapshotProtocol[], asOf: string): {
   }
 
   const feats = ODDS_FEATURES.filter((f) => keptKeys.includes(f.key));
-  const ctxAll = oddsContext(peers, y, mapping);
+  const ctxAll = oddsContext(peers, y, mapping, nonPeers);
   const xAll = peers.map((p) => feats.map((f) => f.value(p, ctxAll, asOf)));
   const final = fitLogistic(xAll, y);
   const predict = (p: SnapshotProtocol): number => {
@@ -1086,12 +1103,12 @@ function fitOdds(peers: SnapshotProtocol[], asOf: string): {
   };
   const refit = (sample: SnapshotProtocol[]): ((p: SnapshotProtocol) => number) => {
     const sampleY = sample.map((p) => (hasToken(p) ? 1 : 0));
-    const ctx = oddsContext(sample, sampleY, mapping);
+    const ctx = oddsContext(sample, sampleY, mapping, nonPeers);
     // Sibling status is an observed covariate, not an aggregate estimated
     // from the bootstrap sample: keep the full peer set's sibling counts so
     // a resample that happens to omit the sibling does not erase the fact.
     ctx.siblingByRoot = ctxAll.siblingByRoot;
-    ctx.trainingBySlug = ctxAll.trainingBySlug;
+    ctx.countedBySlug = ctxAll.countedBySlug;
     const fit = fitLogistic(sample.map((p) => feats.map((f) => f.value(p, ctx, asOf))), sampleY);
     return (p: SnapshotProtocol) => predictLogistic(feats.map((f) => f.value(p, ctx, asOf)), fit);
   };
@@ -1298,7 +1315,9 @@ export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const comps = snapshot.protocols.filter(isCleanComp);
   const { fit: valueFit, terms: valueTerms, predict: valueIf } = fitValueCurve(comps, snapshot.as_of);
   const peers = snapshot.protocols.filter((p) => p.listed_at !== null && (isRankable(p) || hasToken(p)));
-  const { fit: oddsFit, terms: oddsTerms, predict: oddsOf, explain: explainOdds, refit: refitOdds } = fitOdds(peers, snapshot.as_of);
+  const peerSlugs = new Set(peers.map((p) => p.slug));
+  const nonPeers = snapshot.protocols.filter((p) => !peerSlugs.has(p.slug));
+  const { fit: oddsFit, terms: oddsTerms, predict: oddsOf, explain: explainOdds, refit: refitOdds } = fitOdds(peers, nonPeers, snapshot.as_of);
 
   const index = bySlug(snapshot.protocols);
   const chosen = new Map<string, SnapshotProtocol>();
