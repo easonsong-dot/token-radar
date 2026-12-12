@@ -3,7 +3,7 @@
 //
 // Reads the sealed snapshot (DefiLlama's protocol index, frozen by the
 // house) from /input/snapshot.json (or --input <file|dir>), scores every
-// pre-token protocol with the radar-7 model in lib/model.ts, and writes:
+// pre-token protocol with the radar-4 model in lib/model.ts, and writes:
 //   /output/board.json    the ranked board (watchlist + off-list + early radar)
 //   /output/data.js       the same board, compact, for the dashboard
 //   /output/dashboard/   a copy of this repository's dashboard/, with the
@@ -105,11 +105,8 @@ const tokens: Record<string, string> = {
           famshare: 'category-family token share',
           size: 'size (ln TVL)',
           growth: '7-day TVL change',
-          cat_n: 'category size (ln protocols)',
+          cat_n: 'category size (ln peers)',
           on_eth: 'on Ethereum',
-          sibling_token: 'sibling product records a token',
-          sib_count: 'how many sibling products record a token',
-          sib_exists: 'has a sibling product',
         })[f] ?? f,
     )
     .join(', '),

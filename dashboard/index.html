@@ -9,23 +9,15 @@
 <body>
 <a class="skip" href="#board">Skip to the board</a>
 <main id="board" tabindex="-1" aria-busy="true">
-<section class="summary cover">
+<header class="summary cover">
 <div class="cover-top">
 <div>
-<p class="kicker">Token launch radar &middot; {{MODEL_VERSION}} model &middot; evidence first</p>
 <h1>Token Launch Radar</h1>
-<p class="cover-claim">Implied value = <b>value if a token launches &times; token odds</b>. Every coefficient is fitted on this snapshot and tested held-out; terms survive only if they win both held-out tests, and the placebos are rejected in public.</p>
+<p class="cover-claim">Pre-token protocols ranked by what their launch would be worth &mdash; implied value = <b>value if a token launches &times; token odds</b>, fitted on this snapshot and tested held-out; only terms winning both held-out tests survive, and the placebos are rejected in public.</p>
 </div>
-<div class="cover-toprow"><span>Top of the board</span><b>{{TOP_ROW}}</b><span>{{BOARD_TOTAL}}</span></div>
+<div class="cover-meta"><span>{{MODEL_VERSION}} model &middot; evidence first</span><b>{{TOP_ROW}}</b><span>{{BOARD_TOTAL}}</span></div>
 </div>
-<div class="cover-stats">
-<div><span>Value if it launches</span><b>{{FIT_FORMULA}}</b><small>fitted on {{N_COMPS}} priced comps &middot; {{VALUE_MISS}}</small></div>
-<div><span>Token odds</span><b>{{ODDS_NUMBERS}}</b><small>logistic on {{N_PEERS}} dated peers ({{FEATURES_LINE}}) &middot; {{CLEAN_LINE}}</small></div>
-<div><span>Coverage</span><b>{{COVERAGE_LINE}}</b><small>full ledger below: ranked, already-token and set-aside protocols, each with a reason</small></div>
-<div><span>Farm verdicts</span><b>{{FARM_LINE}}</b><small>net of gas and the T-bill carry on the deposit; the sandbox below reprices every verdict live</small></div>
-</div>
-<p class="sub">The odds are the peers&rsquo; record, not a forecast that a token will launch. Implied value is a model, not a price. Click any row for its evidence court: the for/against logit contributions, nearest priced comps, category peers and verdict arithmetic.</p>
-</section>
+</header>
 <div id="app"></div>
 </main>
 <script src="../data.js"></script>

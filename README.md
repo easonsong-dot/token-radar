@@ -1,4 +1,4 @@
-# Token Radar — make.fun bounty entry, v8 (radar-7)
+# Token Radar — make.fun bounty entry, v9 (radar-4)
 
 ![make.fun](https://make.fun/badge/token-radar-01.svg)
 ![rank](https://make.fun/badge/token-radar-01/easonsong-dot/token-radar/rank.svg)
@@ -15,7 +15,17 @@ and hands in a web dashboard with the board, a per-protocol evidence court,
 the full 758-protocol ledger, the priced comps, the model and its validation,
 and the steps to farm it.
 
-## The model (radar-7)
+**v9 is a presentation-alignment revision of the v4 entry.** The model
+(radar-4), the board, every number and every verdict are byte-identical to
+v4 — `board.json` and `data.js` do not change by a single byte. The only
+change is the page header: v4 opened with a tall dark cover block carrying
+four stat cards, which pushed the evidence stack and the board below the
+first screen; v9 replaces it with a slim header band (title, one-line
+claim, top of the board) so the stat cards, the protocol accounting, the
+integrity strip and the first board rows all land on the first screen,
+the way the leading entries present. Nothing below the header moves.
+
+## The model (radar-4)
 
 `lib/model.ts` scores every row from the snapshot's own figures — no
 protocol name is ever special-cased:
@@ -49,49 +59,20 @@ implied value        = round(value if it launches x token odds)
   record one, base rate 63%). Features kept, in the order they were added,
   each kept only because Brier fell and AUC rose on **both** held-out tests:
   years tracked; category-family token share (shrunk, k=8); size (ln TVL);
-  7-day TVL change; category size (ln protocols in the snapshot); on
-  Ethereum; whether a sibling product under the same slug root (the slug's
-  first hyphen token) already records a token; how many sibling products
-  record one; and whether the brand has a sibling product in the snapshot
-  at all. Standardised weights: intercept +1.245, years tracked +0.916,
-  family share +0.928, size +0.155, 7-day change −0.573, category size
-  +0.222, on Ethereum +0.377, sibling product records a token +1.489,
-  sibling token count +0.959, has a sibling product −0.841 (a brand with
-  sibling products but no token among them is *less* likely to record one
-  than a brand with no siblings — the count and the existence term pull
-  opposite ways, and both earn their place held-out). 10-fold Brier
-  **0.127**, AUC **0.893**; walk-forward Brier **0.166**, AUC **0.824**
-  (split 2025-01-23; train rate 83%, test rate 44% — the hard test,
-  because newly listed protocols rarely record a token yet). The
-  walk-forward baseline is the training-set base rate scored on the test
-  set (Brier 0.398). On the **383** clean-category peers the board
+  7-day TVL change; category size (ln peers); on Ethereum. Standardised
+  weights: intercept +0.845, years tracked +0.882, family share +0.909,
+  size +0.342, 7-day change −0.401, category size +0.201, on Ethereum
+  +0.274. 10-fold Brier **0.166**, AUC **0.818**; walk-forward Brier
+  **0.202**, AUC **0.740** (split 2025-01-23; train rate 83%, test rate
+  44% — the hard test, because newly listed protocols rarely record a token
+  yet). The walk-forward baseline is the training-set base rate scored on
+  the test set (Brier 0.398). On the **383** clean-category peers the board
   actually comes from (base rate 50%), the same 10-fold predictions score
-  Brier **0.161** and AUC **0.846** — the harder slice, without easy
+  Brier **0.207** and AUC **0.753** — the harder slice, without easy
   bridge/exchange/staking peers.
-- **Sibling products are counted across the whole snapshot**, and that is
-  this version's change. A brand's other products include undated,
-  versioned, wrapped, bridge and exchange records that are not dated
-  peers; whether one of them records a token is an observed snapshot fact,
-  not a held-out outcome, so the sibling counts and the category size read
-  all 758 protocols while the family, category and chain shares still come
-  from training rows only inside each fold. Counting siblings among dated
-  peers only (the previous version) scored Brier 0.136 / AUC 0.876
-  10-fold and 0.180 / 0.790 walk-forward; counting them snapshot-wide,
-  with the count and existence terms kept on top, scores 0.127 / 0.893
-  and 0.166 / 0.824. Tested and not kept this round, each on top of the
-  kept set: a right-censoring peer restriction (train only on peers
-  tracked at least 12–24 months — on the same resolved test set it loses
-  to training on all peers, AUC 0.857 against 0.869 at 12 months, so the
-  prettier Brier on the restricted set is just an easier sample); age
-  squared and age hinges; recency-weighted fitting; a parent-protocol
-  token flag from slug prefixes; two-level category shrinkage; TVL
-  percentile within family or category; sibling TVL share; and, on the
-  value side, LAD/quantile fits (leave-one-out ×3.82, walk-forward
-  ×2.54), winsorised market caps and a squared size term — none wins
-  both held-out tests.
-- **Category families and sibling products** are the changes that matter. Fine-grained
+- **Category families** are the radar-4 change that matters. Fine-grained
   category token share (51 categories) is unstable walk-forward: added on
-  top of the kept set it collapses to Brier 0.309 / AUC 0.626 walk-forward.
+  top of the kept set it collapses to Brier 0.348 / AUC 0.530 walk-forward.
   Categories are instead grouped into nine families by what the protocol
   does, and a category joins its family only when at least **10 dated
   peers** carry it — counts from the snapshot, never outcomes — so no
@@ -101,14 +82,12 @@ implied value        = round(value if it launches x token odds)
   0.715), Derivatives 44 (52%, 0.539), Staking 34 (100%, 0.930), RWA 33
   (52%, 0.538), Bridge 23 (100%, 0.905), Exchange 13 (100%, 0.860). Tested
   and not kept on top of the kept set: years tracked in ln form (the
-  alternative age form; walk-forward Brier 0.252), fine category share,
-  chain count, and weakest-chain token share. The placebo is rejected.
-  Every outcome aggregate — family share, category share, chain share —
-  is rebuilt from the training rows only inside each held-out fold, and
-  the sibling counts take the dated peers from training rows only, so no
-  held-out row sees its own outcome or a held-out sibling's; the
-  snapshot's non-peer protocols are never held out, so their observed
-  token status and category membership are counted in every fold.
+  alternative age form; walk-forward Brier 0.355), fine category share,
+  chain count, and weakest-chain token share (it improves the 10-fold
+  numbers slightly but worsens walk-forward, so the discipline drops it).
+  The placebo is rejected. Every aggregate — family share, category size,
+  chain share — is rebuilt from the training rows only inside each
+  held-out fold, so no held-out row sees its own outcome.
 - The board covers all **40** watchlist protocols, plus **20** protocols
   above the $50M floor the watchlist leaves out (badged OFF-LIST — the
   snapshot names no parent protocol for them, so no step-down can be
@@ -116,7 +95,7 @@ implied value        = round(value if it launches x token odds)
   same no-token / not-wrapped-or-staked test the watchlist rule states
   (not a bridge, liquid-staking or exchange product, not a versioned pool,
   no wrapped/staked word in the name): **198 rows**, $20.71B of TVL,
-  $642.3M of implied value in total. The ledger accounts for all **758**
+  $869.6M of implied value in total. The ledger accounts for all **758**
   snapshot protocols in exactly one group, with a stated reason — 416
   record a token, 144 are set aside as bridge, staking, exchange, wrapped
   or versioned products.
@@ -126,7 +105,7 @@ implied value        = round(value if it launches x token odds)
 - Clicking a row opens its **evidence court**: each kept odds feature's
   for/against logit contribution with the row's own numbers (family and
   its shrunk share, years tracked, TVL, 7-day change against the peer
-  mean, category protocol count, Ethereum presence, sibling products), the intercept-plus-
+  mean, category peer count, Ethereum presence), the intercept-plus-
   contributions arithmetic behind the printed odds, the three nearest
   priced comps by TVL behind the value-if-it-launches, same-category board
   peers, and the verdict drivers — including the drop a row would need to
@@ -141,13 +120,13 @@ drop share pro-rata by deposit/TVL, 12 weeks, gas at typical
 per-transaction fees on the protocol's cheapest chain, and the T-bill carry
 on the deposit (4% a year, $92.31 over 12 weeks) — the drop has to clear
 what the same capital earns risk-free. A row is FARM at $25 an hour net,
-MARGINAL at net ≥ $0, else SKIP: **30 FARM, 29 marginal, 139 skip**. The
+MARGINAL at net ≥ $0, else SKIP: **36 FARM, 37 marginal, 125 skip**. The
 biggest implied values are too big to farm at $10,000 — the top ten rows
 are all SKIP — and the page says so instead of hiding it. The farm sandbox
 (deposit, drop share, horizon) recomputes every verdict live; at the
 default the page matches `board.json` exactly.
 
-Honest limits, stated plainly: the odds AUC of 0.893 (0.846 on clean
+Honest limits, stated plainly: the odds AUC of 0.818 (0.753 on clean
 peers) is a ranking signal, not a probability anyone should trade on
 directly; the walk-forward bands under-cover (P10–P90 holds 63% against a
 stated 80%), so the printed ranges are optimistic for newly listed
@@ -192,13 +171,13 @@ outside this repository), run against a fresh output directory:
 
 | gate row | result |
 | --- | --- |
-| dashboard_files | pass — 3 files, 56,850 bytes, no network address |
-| board_file | pass — 198 rows, 412,921 bytes |
+| dashboard_files | pass — 3 files, 55,761 bytes, no network address |
+| board_file | pass — 198 rows, 413,244 bytes |
 | sorted_by_value | pass — ranks 1..198, implied value non-increasing |
 | coverage | pass — all 40 watchlist slugs present |
 | farm_steps | pass — every row 6 steps, 20–600 chars each |
-| screenshots | pass — 3 images, 1440×1200, 131,043–149,151 bytes each |
-| dossier_matches | pass — dossier 630,737 bytes, byte-identical to rebuild |
+| screenshots | pass — 3 images, 1440×1200, 138,965–145,927 bytes each |
+| dossier_matches | pass — dossier 630,974 bytes, byte-identical to rebuild |
 
 Three runs of `main.ts` over the same snapshot write byte-identical
 outputs (`diff -r` clean), including one run under sandbox-like
@@ -217,21 +196,21 @@ from the sessions that built this entry; `repo_readme` is skipped because
 the local entry directory has no remote. Everything else the kit can check
 locally passes.
 
-Top of the board: 1. USDD $24.0M · 2. Polymarket International $17.6M ·
-3. Steakhouse Financial $15.1M · 4. Veda $14.6M · 5. Symbiotic $13.8M ·
-6. Defi Saver Asset Management $12.1M · 7. b14g $11.4M · 8. Hive
-Protocol $11.2M · 9. Sentora Curator $11.1M · 10. BitFi Basis $10.5M
+Top of the board: 1. USDD $27.7M · 2. Steakhouse Financial $25.4M ·
+3. Veda $21.6M · 4. Sentora Curator $21.1M · 5. Polymarket International
+$19.0M · 6. Gauntlet $17.3M · 7. Symbiotic $15.4M · 8. Defi Saver Asset
+Management $13.6M · 9. Bittensor dTAO $13.4M · 10. Hive Protocol $13.1M
 (implied values from the snapshot as of 2026-11-14; a model, not a price).
 
 ## Files
 
 - `main.ts` — entrypoint: snapshot in, `board.json` / `data.js` /
   `dashboard/` / `screenshots/` / `dossier.json` out.
-- `lib/model.ts` — the radar-7 model, the board builder, farm plans.
+- `lib/model.ts` — the radar-4 model, the board builder, farm plans.
 - `vendor/makefun-board.ts` — make.fun's dossier library, copied from the
   kit unchanged (the kit requires this exact file).
 - `dashboard/` — the static page: `index.html`, `app.css`, `app.js`
-  (56,363 bytes in all; with the headline numbers baked in, 56,850 bytes,
+  (55,377 bytes in all; with the headline numbers baked in, 55,761 bytes,
   under the dossier's 65,536-byte text cap, so the dossier's text shows
   every line whole).
 - `screenshots/` — `1-board.png` (cover and board), `2-detail.png` (USDD
